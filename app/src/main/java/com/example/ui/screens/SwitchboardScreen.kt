@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
@@ -80,6 +79,7 @@ import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.ui.MainUiState
 import com.example.ui.components.MetricCell
+import com.example.ui.components.NativeScrollContainer
 import com.example.ui.components.NetworkTopologyCanvas
 import com.example.ui.components.RootStatusBadge
 import com.example.ui.components.SmallTagPill
@@ -106,13 +106,15 @@ fun SwitchboardScreen(
     onPreviewScript: (GatewayProfile) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    NativeScrollContainer(
+        modifier = modifier.fillMaxSize(),
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
         // Header row
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -233,6 +235,7 @@ fun SwitchboardScreen(
                     onPreviewScript = { onPreviewScript(profile) },
                 )
             }
+        }
         }
     }
 }
