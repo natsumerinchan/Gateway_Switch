@@ -47,6 +47,7 @@
     <string name="profiles_empty_title">暂无保存的配置方案</string>
     <string name="profiles_empty_hint">点击下方“从当前网络保存”快速导入现有参数，或手动创建新的 IPv4/IPv6 网关方案</string>
     <string name="badge_applied">已应用</string>
+    <string name="badge_boot_auto_apply">开机自启</string>
     <string name="badge_route_dns_only">仅网关/DNS</string>
     <string name="badge_full_config">完整配置</string>
     <string name="badge_ipv6">IPv6</string>
@@ -106,6 +107,13 @@
     <string name="tools_title">网络工具与诊断</string>
     <string name="tools_root_card_title">Root 运行环境</string>
     <string name="tools_check_root_btn">重新检测 su</string>
+    <string name="tools_boot_card_title">开机自动应用上次方案</string>
+    <string name="tools_boot_switch_title">设备重启后自动恢复</string>
+    <string name="tools_boot_switch_desc">收到系统开机完成广播后延迟等待网卡就绪，通过 Root 重新下发上次应用的配置方案，并写入执行日志。</string>
+    <string name="tools_boot_delay_label">开机后等待时间</string>
+    <string name="tools_boot_no_target">尚未应用过方案，请先在切换台成功应用一次后再生效。</string>
+    <string name="tools_boot_target">将自动应用：%1$s（%2$s）</string>
+    <string name="tools_boot_root_warning">提示：请确保 Magisk / KernelSU 等 Root 管理器已永久授权本应用，否则开机后台执行时无法弹窗授权。</string>
     <string name="tools_dhcp_card_title">一键恢复 DHCP</string>
     <string name="tools_dhcp_card_desc">当静态网关不可达或想恢复自动配置时，使用 Root 重启指定网卡获取最新参数。</string>
     <string name="tools_cidr_card_title">子网掩码 / CIDR 换算</string>

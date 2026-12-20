@@ -208,6 +208,7 @@ fun SwitchboardScreen(
             items(state.profiles, key = { it.id }) { profile ->
                 GatewayProfileCard(
                     profile = profile,
+                    autoApplyOnBoot = state.autoApplyOnBoot,
                     isApplying = state.applyingProfileId == profile.id,
                     isBusy = state.applyingProfileId != null || state.isRestoringDhcp,
                     onApply = { onApplyProfile(profile) },
@@ -605,6 +606,7 @@ private fun EmptyProfilesCard(
 @Composable
 private fun GatewayProfileCard(
     profile: GatewayProfile,
+    autoApplyOnBoot: Boolean,
     isApplying: Boolean,
     isBusy: Boolean,
     onApply: () -> Unit,
@@ -749,6 +751,12 @@ private fun GatewayProfileCard(
             ) {
                 if (profile.isLastApplied) {
                     SmallTagPill(text = stringResource(R.string.badge_applied), color = StatusSuccess)
+                    if (autoApplyOnBoot) {
+                        SmallTagPill(
+                            text = stringResource(R.string.badge_boot_auto_apply),
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
                 }
                 SmallTagPill(text = profile.interfaceName, color = accentColor)
                 SmallTagPill(

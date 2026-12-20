@@ -17,6 +17,9 @@ interface GatewayProfileDao {
     @Query("SELECT * FROM gateway_profiles WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): GatewayProfileEntity?
 
+    @Query("SELECT * FROM gateway_profiles WHERE isLastApplied = 1 ORDER BY lastAppliedAt DESC LIMIT 1")
+    suspend fun getLastApplied(): GatewayProfileEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(profile: GatewayProfileEntity): Long
 

@@ -273,6 +273,8 @@ private fun GatewaySwitchApp(
                             AppTab.TOOLS -> ToolsScreen(
                                 state = state,
                                 onCheckRoot = viewModel::checkRootAndRefresh,
+                                onToggleAutoApplyOnBoot = viewModel::setAutoApplyOnBoot,
+                                onSelectBootDelay = viewModel::setBootDelaySeconds,
                                 onRestoreDhcp = viewModel::requestRestoreDhcp,
                                 onPreviewDhcpScript = viewModel::previewDhcpScript,
                                 onPingTest = viewModel::testGatewayConnectivity,

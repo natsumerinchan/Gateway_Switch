@@ -11,6 +11,7 @@ import com.example.core.PingResult
 import com.example.core.RootShell
 import com.example.core.RootStatus
 import com.example.data.AppDatabase
+import com.example.data.AppPreferences
 import com.example.data.ExecutionLogEntity
 import com.example.data.GatewayRepository
 import kotlinx.coroutines.delay
@@ -54,17 +55,23 @@ data class MainUiState(
     val pingResult: PingResult? = null,
     val isDumpingRoutes: Boolean = false,
     val routeDumpText: String = "",
+    val autoApplyOnBoot: Boolean = false,
+    val bootDelaySeconds: Int = AppPreferences.DEFAULT_DELAY_SECONDS,
 ) {
     val activeSnapshot: InterfaceSnapshot
         get() = interfaces.firstOrNull { it.interfaceName == selectedInterfaceName }
             ?: interfaces.firstOrNull()
             ?: InterfaceSnapshot(interfaceName = selectedInterfaceName)
+
+    val lastAppliedProfile: GatewayProfile?
+        get() = profiles.firstOrNull { it.isLastApplied }
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val rootShell = RootShell()
     private val inspector = NetworkInspector(application, rootShell)
+    private val preferences = AppPreferences(application)
     private val db = AppDatabase.getInstance(application)
     private val repository = GatewayRepository(db.gatewayProfileDao(), db.executionLogDao())
 
@@ -85,9 +92,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val pingResult: PingResult? = null,
         val isDumpingRoutes: Boolean = false,
         val routeDumpText: String = "",
+        val autoApplyOnBoot: Boolean = false,
+        val bootDelaySeconds: Int = AppPreferences.DEFAULT_DELAY_SECONDS,
     )
 
-    private val ephemeral = MutableStateFlow(EphemeralState())
+    private val ephemeral = MutableStateFlow(
+        EphemeralState(
+            autoApplyOnBoot = preferences.autoApplyOnBoot,
+            bootDelaySeconds = preferences.bootDelaySeconds,
+        ),
+    )
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastMessage = _toastMessage.asSharedFlow()
 
@@ -115,6 +129,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pingResult = e.pingResult,
             isDumpingRoutes = e.isDumpingRoutes,
             routeDumpText = e.routeDumpText,
+            autoApplyOnBoot = e.autoApplyOnBoot,
+            bootDelaySeconds = e.bootDelaySeconds,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -131,6 +147,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: AppTab) {
         ephemeral.update { it.copy(currentTab = tab) }
+    }
+
+    fun setAutoApplyOnBoot(enabled: Boolean) {
+        preferences.autoApplyOnBoot = enabled
+        ephemeral.update { it.copy(autoApplyOnBoot = enabled) }
+        _toastMessage.tryEmit(
+            if (enabled) "已开启开机自动应用上次方案" else "已关闭开机自动应用",
+        )
+    }
+
+    fun setBootDelaySeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(
+            AppPreferences.MIN_DELAY_SECONDS,
+            AppPreferences.MAX_DELAY_SECONDS,
+        )
+        preferences.bootDelaySeconds = clamped
+        ephemeral.update { it.copy(bootDelaySeconds = clamped) }
     }
 
     fun selectInterface(name: String) {

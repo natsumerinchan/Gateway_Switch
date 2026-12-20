@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Terminal
@@ -36,12 +37,15 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.IpValidator
 import com.example.core.RootStatus
+import com.example.data.AppPreferences
 import com.example.ui.MainUiState
 import com.example.ui.components.RootStatusBadge
 import com.example.ui.theme.ConsoleBackground
@@ -71,6 +76,8 @@ import com.example.ui.theme.StatusSuccess
 fun ToolsScreen(
     state: MainUiState,
     onCheckRoot: () -> Unit,
+    onToggleAutoApplyOnBoot: (Boolean) -> Unit,
+    onSelectBootDelay: (Int) -> Unit,
     onRestoreDhcp: () -> Unit,
     onPreviewDhcpScript: () -> Unit,
     onPingTest: (String) -> Unit,
@@ -131,6 +138,106 @@ fun ToolsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        // Boot auto-apply card
+        item {
+            ToolCard(
+                icon = Icons.Filled.RestartAlt,
+                title = stringResource(R.string.tools_boot_card_title),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tools_boot_switch_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.tools_boot_switch_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.autoApplyOnBoot,
+                        onCheckedChange = onToggleAutoApplyOnBoot,
+                        modifier = Modifier.testTag("tools_boot_auto_apply_switch"),
+                    )
+                }
+
+                val targetProfile = state.lastAppliedProfile
+                val targetText = if (targetProfile != null) {
+                    stringResource(
+                        R.string.tools_boot_target,
+                        targetProfile.name,
+                        targetProfile.interfaceName,
+                    )
+                } else {
+                    stringResource(R.string.tools_boot_no_target)
+                }
+                val targetColor = if (targetProfile != null) {
+                    StatusSuccess
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    color = targetColor.copy(alpha = 0.1f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, targetColor.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = targetText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = targetColor,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+
+                AnimatedVisibility(visible = state.autoApplyOnBoot) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.tools_boot_delay_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AppPreferences.DELAY_OPTIONS.forEach { seconds ->
+                                FilterChip(
+                                    selected = state.bootDelaySeconds == seconds,
+                                    onClick = { onSelectBootDelay(seconds) },
+                                    label = { Text("$seconds 秒") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                    modifier = Modifier.testTag("tools_boot_delay_${seconds}"),
+                                )
+                            }
+                        }
+                        if (state.rootStatus != RootStatus.GRANTED) {
+                            Text(
+                                text = stringResource(R.string.tools_boot_root_warning),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
         }
 
