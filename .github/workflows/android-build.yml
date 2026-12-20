@@ -137,9 +137,6 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build Signed Release APK
-        if: >-
-          (github.event_name == 'workflow_dispatch' && inputs.build_release == true) ||
-          startsWith(github.ref, 'refs/tags/v')
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -169,9 +166,6 @@ jobs:
           fi
 
       - name: Upload Release APK
-        if: >-
-          (github.event_name == 'workflow_dispatch' && inputs.build_release == true) ||
-          startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
         with:
           name: gateway-switch-release-apk
