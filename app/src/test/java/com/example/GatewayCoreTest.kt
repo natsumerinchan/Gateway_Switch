@@ -132,5 +132,16 @@ class GatewayCoreTest {
         assertTrue(script.contains("NETID=\"104\""))
         assertTrue(script.contains("'192.168.1.1' '2400:3200::1' '2402:4e00::'"))
         assertTrue(script.contains("ndc resolver flushnet"))
+        assertTrue(script.contains("GWSW_DNS"))
+        assertTrue(script.contains("ip6tables -t nat -A GWSW_DNS -p udp --dport 53 -j DNAT --to-destination '[2400:3200::1]:53'"))
+    }
+
+    @Test
+    fun restoreDhcpCleansNatAndEthernetStaticConfig() {
+        val script = GatewayCommandBuilder.buildRestoreDhcpScript("eth0").getOrThrow()
+        assertTrue(script.contains("iptables -t nat -X GWSW_DNS"))
+        assertTrue(script.contains("ip6tables -t nat -X GWSW_DNS"))
+        assertTrue(script.contains("/data/misc/apexdata/com.android.ethernet/ipconfig.txt"))
+        assertTrue(script.contains("rm -f \"\$CFG\""))
     }
 }

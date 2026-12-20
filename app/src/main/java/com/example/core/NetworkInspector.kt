@@ -80,6 +80,12 @@ class NetworkInspector(
                     ipv6Addresses = v6Addrs,
                     ipv6Gateway = v6Gw,
                     ipv6DnsServers = v6Dns,
+                    systemIpv4Address = v4Addr,
+                    systemIpv4Prefix = v4Prefix,
+                    systemIpv4Gateway = v4Gw,
+                    systemIpv4DnsServers = v4Dns,
+                    systemIpv6Gateway = v6Gw,
+                    systemIpv6DnsServers = v6Dns,
                 )
             }
 
@@ -97,6 +103,8 @@ class NetworkInspector(
                         val v6s = addrs
                             .filter { it.address is Inet6Address }
                             .mapNotNull { it.address.hostAddress?.substringBefore("%") }
+                        val v4Addr = v4?.address?.hostAddress.orEmpty()
+                        val v4Prefix = v4?.networkPrefixLength?.toInt() ?: 24
 
                         val mac = try {
                             nif.hardwareAddress?.joinToString(":") { "%02X".format(it) }.orEmpty()
@@ -108,9 +116,11 @@ class NetworkInspector(
                             interfaceName = name,
                             isUp = nif.isUp,
                             isDefaultActive = name == activeIfaceName,
-                            ipv4Address = v4?.address?.hostAddress.orEmpty(),
-                            ipv4Prefix = v4?.networkPrefixLength?.toInt() ?: 24,
+                            ipv4Address = v4Addr,
+                            ipv4Prefix = v4Prefix,
                             ipv6Addresses = v6s,
+                            systemIpv4Address = v4Addr,
+                            systemIpv4Prefix = v4Prefix,
                             macAddress = mac,
                         )
                     }
@@ -119,12 +129,22 @@ class NetworkInspector(
                 // Ignore interface enumeration failures on restricted builds
             }
 
-            // 3. Optionally enrich default gateways & live resolver DNS via root
+            // 3. Optionally enrich runtime state directly from kernel (ip addr/route, dnsresolver, iptables NAT)
             if (useRootEnrichment) {
                 val resolverDump = rootShell.execute("dumpsys dnsresolver 2>/dev/null", timeoutSeconds = 5)
+                val natV4Dump = rootShell.execute("iptables -t nat -S GWSW_DNS 2>/dev/null || true", timeoutSeconds = 4)
+                val natV6Dump = rootShell.execute("ip6tables -t nat -S GWSW_DNS 2>/dev/null || true", timeoutSeconds = 4)
+                val natV4Target = parseDnatTarget(natV4Dump.stdout, isIpv6 = false)
+                val natV6Target = parseDnatTarget(natV6Dump.stdout, isIpv6 = true)
+
                 for ((name, snap) in results.toMap()) {
                     if (!IpValidator.isValidInterfaceName(name)) continue
-                    val enriched = enrichFromRoot(snap, if (resolverDump.isSuccess) resolverDump.stdout else "")
+                    val enriched = enrichFromRoot(
+                        snapshot = snap,
+                        dnsResolverDump = if (resolverDump.isSuccess) resolverDump.stdout else "",
+                        natV4Dns = natV4Target,
+                        natV6Dns = natV6Target,
+                    )
                     results[name] = enriched
                 }
             }
@@ -147,12 +167,30 @@ class NetworkInspector(
     private suspend fun enrichFromRoot(
         snapshot: InterfaceSnapshot,
         dnsResolverDump: String,
+        natV4Dns: String?,
+        natV6Dns: String?,
     ): InterfaceSnapshot {
         val iface = snapshot.interfaceName
+        var v4Addr = snapshot.ipv4Address
+        var v4Prefix = snapshot.ipv4Prefix
         var v4Gw = snapshot.ipv4Gateway
         var v6Gw = snapshot.ipv6Gateway
         var v4Dns = snapshot.ipv4DnsServers
         var v6Dns = snapshot.ipv6DnsServers
+        val overrideNotes = mutableListOf<String>()
+
+        val addrRes = rootShell.execute("ip -4 addr show dev '$iface' scope global", timeoutSeconds = 4)
+        if (addrRes.isSuccess && addrRes.stdout.isNotBlank()) {
+            val cidrMatch = Regex("""inet\s+(\d+\.\d+\.\d+\.\d+)/(\d+)""").find(addrRes.stdout)
+            if (cidrMatch != null) {
+                val parsedIp = cidrMatch.groupValues[1]
+                val parsedPrefix = cidrMatch.groupValues[2].toIntOrNull()
+                if (IpValidator.isValidIpv4(parsedIp) && parsedPrefix != null && parsedPrefix in 1..32) {
+                    v4Addr = parsedIp
+                    v4Prefix = parsedPrefix
+                }
+            }
+        }
 
         val v4Res = rootShell.execute("ip -4 route show table all dev '$iface'", timeoutSeconds = 4)
         if (v4Res.isSuccess && v4Res.stdout.isNotBlank()) {
@@ -179,12 +217,39 @@ class NetworkInspector(
             }
         }
 
+        if (natV4Dns != null) {
+            v4Dns = listOf(natV4Dns)
+            overrideNotes.add("IPv4 DNS NAT 重定向")
+        }
+        if (natV6Dns != null) {
+            v6Dns = listOf(natV6Dns)
+            overrideNotes.add("IPv6 DNS NAT 重定向")
+        }
+
         return snapshot.copy(
+            ipv4Address = v4Addr,
+            ipv4Prefix = v4Prefix,
             ipv4Gateway = v4Gw,
             ipv6Gateway = v6Gw,
             ipv4DnsServers = v4Dns,
             ipv6DnsServers = v6Dns,
+            activeDnsOverrideNote = overrideNotes.joinToString(" · "),
         )
+    }
+
+    internal fun parseDnatTarget(iptablesOutput: String, isIpv6: Boolean): String? {
+        val regex = if (isIpv6) {
+            Regex("""--to-destination\s+\[([^\]]+)]:53""")
+        } else {
+            Regex("""--to-destination\s+(\d+\.\d+\.\d+\.\d+):53""")
+        }
+        val match = regex.find(iptablesOutput) ?: return null
+        val target = match.groupValues[1].trim()
+        return if (isIpv6) {
+            target.takeIf { IpValidator.isValidIpv6(it) }
+        } else {
+            target.takeIf { IpValidator.isValidIpv4(it) }
+        }
     }
 
     private fun parseDefaultGateway(routeOutput: String): String? {

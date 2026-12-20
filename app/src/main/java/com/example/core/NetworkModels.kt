@@ -32,6 +32,7 @@ data class InterfaceSnapshot(
     val netId: Int? = null,
     val isUp: Boolean = false,
     val isDefaultActive: Boolean = false,
+    // Effective runtime values (kernel ip addr/route, dnsresolver, or NAT redirect)
     val ipv4Address: String = "",
     val ipv4Prefix: Int = 24,
     val ipv4Gateway: String = "",
@@ -39,6 +40,14 @@ data class InterfaceSnapshot(
     val ipv6Addresses: List<String> = emptyList(),
     val ipv6Gateway: String = "",
     val ipv6DnsServers: List<String> = emptyList(),
+    // Android ConnectivityService / System Settings values (LinkProperties)
+    val systemIpv4Address: String = "",
+    val systemIpv4Prefix: Int = 24,
+    val systemIpv4Gateway: String = "",
+    val systemIpv4DnsServers: List<String> = emptyList(),
+    val systemIpv6Gateway: String = "",
+    val systemIpv6DnsServers: List<String> = emptyList(),
+    val activeDnsOverrideNote: String = "",
     val macAddress: String = "",
     val refreshedAt: Long = System.currentTimeMillis(),
 )

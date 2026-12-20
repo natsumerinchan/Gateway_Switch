@@ -1,10 +1,16 @@
 package com.example.core
 
 /**
- * Generates injection-safe Root shell scripts for Android policy-routing & netd DNS updates.
+ * Generates injection-safe Root shell scripts for Android policy-routing & DNS overrides.
  * Every interpolated token is strictly validated via [IpValidator] before being emitted.
+ *
+ * Note: On Android 10+, `ndc resolver setnetdns` was removed (`500 0 Command not recognized`).
+ * When `ndc` is unavailable/rejected, we fall back to a dedicated reversible `GWSW_DNS`
+ * iptables/ip6tables NAT OUTPUT redirect chain so DNS switching actually takes effect at the kernel level.
  */
 object GatewayCommandBuilder {
+
+    const val NAT_CHAIN_NAME = "GWSW_DNS"
 
     fun buildApplyScript(
         profile: GatewayProfile,
@@ -20,7 +26,6 @@ object GatewayCommandBuilder {
         val iface = profile.interfaceName.trim()
         val profileV4Dns = IpValidator.parseDnsList(profile.ipv4Dns)
         val profileV6Dns = if (profile.ipv6Enabled) IpValidator.parseDnsList(profile.ipv6Dns) else emptyList()
-        // If user only specifies one family's DNS, keep the other family's valid existing DNS so ndc doesn't wipe it
         val v4Dns = if (profileV4Dns.isNotEmpty()) profileV4Dns else existingIpv4Dns.filter { IpValidator.isValidIpv4(it) }
         val v6Dns = if (profileV6Dns.isNotEmpty()) profileV6Dns else existingIpv6Dns.filter { IpValidator.isValidIpv6(it) }
         val hasProfileDns = profileV4Dns.isNotEmpty() || profileV6Dns.isNotEmpty()
@@ -52,7 +57,7 @@ object GatewayCommandBuilder {
         lines += "echo \"[INFO] iface=\$IFACE table=\${TABLE:-main}\""
         lines += ""
 
-        // Step 1: Non-destructive IPv4 address switch (avoids dropping netd routing table)
+        // Step 1: Non-destructive IPv4 address switch
         if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
             val ip = profile.ipv4Address.trim()
             val prefix = profile.ipv4Prefix
@@ -67,7 +72,8 @@ object GatewayCommandBuilder {
             lines += "if [ -z \"\$TABLE\" ]; then"
             lines += "  TABLE=\"\$(find_table)\""
             lines += "fi"
-            lines += "echo \"[OK] IPv4 地址已设置为 $newCidr\""
+            lines += "CUR_V4=\"\$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}' | tr '\\n' ' ')\""
+            lines += "echo \"[OK] 内核 IPv4 地址: \${CUR_V4:-未获取到}\""
             lines += ""
         }
 
@@ -81,14 +87,12 @@ object GatewayCommandBuilder {
                 profile.ipv4Address.trim()
             } else null
 
-            // Main table
             if (subnetCidr != null && staticIp != null) {
                 lines += "ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link 2>/dev/null || true"
             }
             lines += "ip -4 route replace '$v4Gw/32' dev \$IFACE scope link 2>/dev/null || true"
             lines += "ip -4 route replace default via '$v4Gw' dev \$IFACE 2>/dev/null || ip -4 route replace default via '$v4Gw' dev \$IFACE onlink 2>/dev/null || true"
 
-            // Android per-interface policy routing table
             lines += "if [ -n \"\$TABLE\" ] && [ \"\$TABLE\" != \"main\" ]; then"
             if (subnetCidr != null && staticIp != null) {
                 lines += "  ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' table \"\$TABLE\" 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link table \"\$TABLE\" 2>/dev/null || true"
@@ -96,11 +100,12 @@ object GatewayCommandBuilder {
             lines += "  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$TABLE\" 2>/dev/null || true"
             lines += "  ip -4 route replace default via '$v4Gw' dev \$IFACE table \"\$TABLE\" 2>/dev/null || ip -4 route replace default via '$v4Gw' dev \$IFACE onlink table \"\$TABLE\""
             lines += "fi"
-            lines += "echo \"[OK] IPv4 网关已设置为 $v4Gw\""
+            lines += "CUR_GW4=\"\$(ip -4 route show table \"\${TABLE:-main}\" dev \$IFACE default 2>/dev/null | head -n1)\""
+            lines += "echo \"[OK] 内核 IPv4 默认路由 (\${TABLE:-main}): \${CUR_GW4:-未获取到}\""
             lines += ""
         }
 
-        // Step 3: IPv6 gateway (ensure host route & onlink fallback to avoid Network is unreachable)
+        // Step 3: IPv6 gateway
         if (v6Gw.isNotEmpty()) {
             lines += "# 3. 配置 IPv6 默认网关（支持 fe80:: 链路本地与全球单播，兼容 onlink）"
             lines += "ip -6 route replace '$v6Gw/128' dev \$IFACE 2>/dev/null || true"
@@ -109,14 +114,15 @@ object GatewayCommandBuilder {
             lines += "  ip -6 route replace '$v6Gw/128' dev \$IFACE table \"\$TABLE\" 2>/dev/null || true"
             lines += "  ip -6 route replace default via '$v6Gw' dev \$IFACE table \"\$TABLE\" 2>/dev/null || ip -6 route replace default via '$v6Gw' dev \$IFACE onlink table \"\$TABLE\""
             lines += "fi"
-            lines += "echo \"[OK] IPv6 网关已设置为 $v6Gw\""
+            lines += "CUR_GW6=\"\$(ip -6 route show table \"\${TABLE:-main}\" dev \$IFACE default 2>/dev/null | head -n1)\""
+            lines += "echo \"[OK] 内核 IPv6 默认路由 (\${TABLE:-main}): \${CUR_GW6:-未获取到}\""
             lines += ""
         }
 
-        // Step 4: IPv4 & IPv6 DNS via ndc resolver (Android 7-16+ compatible)
+        // Step 4: DNS override (try ndc resolver first for Android 7-9, then iptables/ip6tables NAT redirect for Android 10-16+)
         if (allDns.isNotEmpty()) {
             val dnsArgs = allDns.joinToString(" ") { "'$it'" }
-            lines += "# 4. 通过 Android netd/dnsresolver 动态更新 DNS（兼容 Android 7~16+）"
+            lines += "# 4. 更新 DNS（优先尝试 ndc resolver；Android 10+ 移除该命令后自动改用 NAT 53 端口重定向）"
             if (profileV4Dns.isEmpty() && v4Dns.isNotEmpty()) {
                 lines += "echo \"[INFO] 未指定 IPv4 DNS，保留现有 IPv4 DNS: ${v4Dns.joinToString(", ")}\""
             }
@@ -124,7 +130,6 @@ object GatewayCommandBuilder {
                 lines += "echo \"[INFO] 未指定 IPv6 DNS，保留现有 IPv6 DNS: ${v6Dns.joinToString(", ")}\""
             }
             lines += "NETID=\"${sanitizedNetId?.toString() ?: ""}\""
-            lines += "# 回退 1: 解析 dumpsys connectivity（兼容 network{104}、netId=104 与 NetId: 104 格式）"
             lines += "if [ -z \"\$NETID\" ]; then"
             lines += "  NETID=\"\$(dumpsys connectivity 2>/dev/null | awk -v iface=\"\$IFACE\" '"
             lines += "    /network\\{[0-9]+\\}/ { match(\$0, /network\\{[0-9]+\\}/); cur=substr(\$0, RSTART+8, RLENGTH-9) }"
@@ -133,52 +138,73 @@ object GatewayCommandBuilder {
             lines += "    \$0 ~ (\"InterfaceName: \" iface \"([ ,}]|\$)\") && cur != \"\" { print cur; exit }"
             lines += "  ')\""
             lines += "fi"
-            lines += "# 回退 2: 解析 dumpsys netd 接口映射"
-            lines += "if [ -z \"\$NETID\" ]; then"
-            lines += "  NETID=\"\$(dumpsys netd 2>/dev/null | awk -v i=\"\$IFACE\" '/^ +[0-9]+ / && index(\$0, i) > 0 {print \$1; exit}')\""
-            lines += "fi"
-            lines += "# 回退 3: 旧版 Android ndc network interface list"
-            lines += "if [ -z \"\$NETID\" ] && command -v ndc >/dev/null 2>&1; then"
-            lines += "  NETID=\"\$(ndc network interface list 2>/dev/null | awk -v i=\"\$IFACE\" '\$2==i && \$1 ~ /^[0-9]+$/ {print \$1; exit}')\""
-            lines += "fi"
-            lines += "# 回退 4: 从 dumpsys connectivity 读取 Active default network"
-            lines += "if [ -z \"\$NETID\" ]; then"
-            lines += "  NETID=\"\$(dumpsys connectivity 2>/dev/null | grep -oE 'Active default network: [0-9]+' | head -n1 | grep -oE '[0-9]+')\""
-            lines += "fi"
+            lines += "DNS_DONE=0"
             lines += "if [ -n \"\$NETID\" ] && command -v ndc >/dev/null 2>&1; then"
             lines += "  if NDC_OUT=\"\$(ndc resolver setnetdns \"\$NETID\" \"\" $dnsArgs 2>&1)\"; then"
-            lines += "    echo \"[NDC] \$NDC_OUT\""
             lines += "    case \"\$NDC_OUT\" in"
             lines += "      400*|500*)"
-            lines += "        echo \"[ERROR] ndc resolver setnetdns 返回错误，请检查上方 [NDC] 输出\""
-            lines += "        exit 1"
+            lines += "        echo \"[INFO] 系统 ndc 不支持 resolver setnetdns (\$NDC_OUT)，切换至内核 NAT DNS 重定向\""
             lines += "        ;;"
             lines += "      *)"
             lines += "        ndc resolver flushnet \"\$NETID\" >/dev/null 2>&1 || true"
-            lines += "        echo \"[OK] DNS 已更新 (netId=\$NETID): ${allDns.joinToString(", ")}\""
+            lines += "        # 清理此前遗留的 NAT 重定向避免覆盖 ndc 设置"
+            lines += "        iptables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
+            lines += "        ip6tables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
+            lines += "        echo \"[OK] ndc DNS 已更新 (netId=\$NETID): ${allDns.joinToString(", ")}\""
+            lines += "        DNS_DONE=1"
             lines += "        ;;"
             lines += "    esac"
             lines += "  else"
-            lines += "    echo \"[ERROR] ndc resolver setnetdns 执行失败: \$NDC_OUT\""
-            lines += "    exit 1"
+            lines += "    echo \"[INFO] ndc 调用失败，切换至内核 NAT DNS 重定向\""
             lines += "  fi"
-            lines += "else"
-            lines += "  echo \"[ERROR] 未获取到 netId 或系统缺少 ndc 命令；Android 8+ 已忽略 net.dns* 属性，请先刷新当前网络状态后重试\""
-            lines += "  exit 1"
             lines += "fi"
+            lines += ""
+            lines += "if [ \"\$DNS_DONE\" -eq 0 ]; then"
+            lines += "  # 使用独立链 $NAT_CHAIN_NAME 将本机 DNS 查询 (UDP/TCP 53) 重定向到目标 DNS，恢复 DHCP 时自动卸载"
+            lines += "  DNS_ERR=0"
+            if (profileV4Dns.isNotEmpty() || v4Dns.isNotEmpty()) {
+                val primaryV4Dns = (profileV4Dns.ifEmpty { v4Dns }).first()
+                lines += "  if command -v iptables >/dev/null 2>&1; then"
+                lines += "    iptables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
+                lines += "    iptables -t nat -F $NAT_CHAIN_NAME"
+                lines += "    iptables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || iptables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
+                lines += "    iptables -t nat -A $NAT_CHAIN_NAME -d '$primaryV4Dns' -j RETURN"
+                lines += "    iptables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
+                lines += "    iptables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
+                lines += "    echo \"[OK] IPv4 DNS NAT 重定向已启用 -> $primaryV4Dns:53\""
+                lines += "  else"
+                lines += "    echo \"[WARN] 缺少 iptables 命令，无法启用 IPv4 DNS 重定向\""
+                lines += "    DNS_ERR=1"
+                lines += "  fi"
+            }
+            if (profileV6Dns.isNotEmpty()) {
+                val primaryV6Dns = IpValidator.stripZoneId(profileV6Dns.first())
+                lines += "  if command -v ip6tables >/dev/null 2>&1 && ip6tables -t nat -L OUTPUT >/dev/null 2>&1; then"
+                lines += "    ip6tables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
+                lines += "    ip6tables -t nat -F $NAT_CHAIN_NAME"
+                lines += "    ip6tables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || ip6tables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
+                lines += "    ip6tables -t nat -A $NAT_CHAIN_NAME -d '$primaryV6Dns' -j RETURN"
+                lines += "    ip6tables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
+                lines += "    ip6tables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
+                lines += "    echo \"[OK] IPv6 DNS NAT 重定向已启用 -> [$primaryV6Dns]:53\""
+                lines += "  else"
+                lines += "    echo \"[WARN] 当前内核不支持 ip6tables nat 表，无法重定向 IPv6 DNS；请优先使用 IPv4 DNS 或在系统设置中修改\""
+                lines += "    DNS_ERR=1"
+                lines += "  fi"
+            }
+            lines += "  if [ \"\$DNS_ERR\" -ne 0 ]; then"
+            lines += "    echo \"[WARN] 部分 DNS 规则未能写入，详见上方提示\""
+            lines += "  fi"
+            lines += "fi"
+            lines += ""
             lines += "PDNS_MODE=\"\$(settings get global private_dns_mode 2>/dev/null || echo off)\""
             lines += "if [ \"\$PDNS_MODE\" = \"hostname\" ]; then"
-            lines += "  echo \"[WARN] 检测到系统已开启私人 DNS (DoT: hostname)，可能绕过局域网 IPv4/IPv6 DNS\""
+            lines += "  echo \"[WARN] 系统已开启私人 DNS (DoT: hostname)，会绕过 53 端口 DNS 重定向\""
             lines += "fi"
-            // Update interface property hint for legacy tools compatibility
-            if (v4Dns.isNotEmpty()) {
-                lines += "setprop dhcp.\$IFACE.dns1 '${v4Dns[0]}' 2>/dev/null || true"
-                if (v4Dns.size > 1) {
-                    lines += "setprop dhcp.\$IFACE.dns2 '${v4Dns[1]}' 2>/dev/null || true"
-                }
-            }
+            lines += "echo \"[NOTE] 本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），Android 系统设置界面仍可能显示原静态/DHCP 记录\""
             lines += "echo \"[DONE] 网络参数切换完成\""
         } else {
+            lines += "echo \"[NOTE] 本工具直接修改 Linux 内核路由表（流量实时生效），Android 系统设置界面仍可能显示原静态/DHCP 记录\""
             lines += "echo \"[DONE] 路由配置切换完成\""
         }
 
@@ -196,22 +222,45 @@ object GatewayCommandBuilder {
             appendLine("#!/system/bin/sh")
             appendLine("set -e")
             appendLine("IFACE='$iface'")
+            appendLine("# 1. 卸载本工具添加的 DNS NAT 重定向链")
+            appendLine("if command -v iptables >/dev/null 2>&1; then")
+            appendLine("  while iptables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null; do :; done")
+            appendLine("  iptables -t nat -F $NAT_CHAIN_NAME 2>/dev/null || true")
+            appendLine("  iptables -t nat -X $NAT_CHAIN_NAME 2>/dev/null || true")
+            appendLine("fi")
+            appendLine("if command -v ip6tables >/dev/null 2>&1; then")
+            appendLine("  while ip6tables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null; do :; done")
+            appendLine("  ip6tables -t nat -F $NAT_CHAIN_NAME 2>/dev/null || true")
+            appendLine("  ip6tables -t nat -X $NAT_CHAIN_NAME 2>/dev/null || true")
+            appendLine("fi")
+            appendLine("echo \"[OK] 已清理 DNS NAT 重定向规则\"")
             if (isWifi) {
-                appendLine("# 重启 Wi-Fi 以重新触发 DHCP 自动获取")
+                appendLine("# 2. 重启 Wi-Fi 以重新触发 DHCP 自动获取")
                 appendLine("svc wifi disable")
                 appendLine("sleep 1")
                 appendLine("svc wifi enable")
+                appendLine("echo \"[NOTE] 若曾在系统 Wi-Fi 详情中手动保存了静态 IP，请在系统设置中将该网络切回 DHCP\"")
                 appendLine("echo \"[DONE] 已重启 Wi-Fi 接口，正在重新获取 DHCP 配置\"")
             } else {
-                appendLine("# 刷新有线网卡并触发链路重协商")
-                appendLine("ip -4 addr flush dev \$IFACE scope global || true")
+                appendLine("# 2. 备份并移除以太网系统静态 IP 配置文件（避免重连时重新应用旧静态配置）")
+                appendLine("REMOVED_CFG=0")
+                appendLine("for CFG in /data/misc/apexdata/com.android.ethernet/ipconfig.txt /data/misc/ethernet/ipconfig.txt; do")
+                appendLine("  if [ -f \"\$CFG\" ]; then")
+                appendLine("    cp -f \"\$CFG\" \"\$CFG.gwsw.bak\" 2>/dev/null || true")
+                appendLine("    rm -f \"\$CFG\"")
+                appendLine("    echo \"[OK] 已备份并移除静态配置: \$CFG\"")
+                appendLine("    REMOVED_CFG=1")
+                appendLine("  fi")
+                appendLine("done")
+                appendLine("# 3. 刷新有线网卡并触发链路重协商")
+                appendLine("ip -4 addr flush dev \$IFACE scope global 2>/dev/null || true")
                 appendLine("ip link set dev \$IFACE down")
                 appendLine("sleep 1")
                 appendLine("ip link set dev \$IFACE up")
-                appendLine("if command -v ndc >/dev/null 2>&1; then")
-                appendLine("  ndc interface clearaddrs \$IFACE 2>/dev/null || true")
+                appendLine("if [ \"\$REMOVED_CFG\" -eq 1 ]; then")
+                appendLine("  echo \"[NOTE] 已清除以太网静态配置文件；若系统设置内存中仍保留旧静态 IP，请重启设备后自动恢复为 DHCP\"")
                 appendLine("fi")
-                appendLine("echo \"[DONE] 已重置接口 \$IFACE，等待 DHCP 重新分配\"")
+                appendLine("echo \"[DONE] 已重置接口 \$IFACE\"")
             }
         }.trimEnd()
         return Result.success(script)
@@ -231,6 +280,10 @@ object GatewayCommandBuilder {
             echo ""
             echo "=== IP ADDR ($iface) ==="
             ip addr show dev '$iface' 2>/dev/null
+            echo ""
+            echo "=== DNS NAT ($NAT_CHAIN_NAME) ==="
+            iptables -t nat -S $NAT_CHAIN_NAME 2>/dev/null || echo "(no IPv4 NAT rule)"
+            ip6tables -t nat -S $NAT_CHAIN_NAME 2>/dev/null || echo "(no IPv6 NAT rule)"
         """.trimIndent()
     }
 

@@ -377,42 +377,108 @@ private fun CurrentNetworkHeroCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                MetricCell(
-                    label = stringResource(R.string.label_ipv4_address),
-                    value = if (active.ipv4Address.isNotBlank()) {
-                        "${active.ipv4Address}/${active.ipv4Prefix}"
-                    } else "",
-                    modifier = Modifier.weight(1f),
-                )
-                MetricCell(
-                    label = stringResource(R.string.label_ipv4_gateway),
-                    value = active.ipv4Gateway,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    MetricCell(
+                        label = stringResource(R.string.label_ipv4_address),
+                        value = if (active.ipv4Address.isNotBlank()) {
+                            "${active.ipv4Address}/${active.ipv4Prefix}"
+                        } else "",
+                    )
+                    if (active.systemIpv4Address.isNotBlank() &&
+                        (active.systemIpv4Address != active.ipv4Address || active.systemIpv4Prefix != active.ipv4Prefix)
+                    ) {
+                        Text(
+                            text = "系统设置: ${active.systemIpv4Address}/${active.systemIpv4Prefix}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    MetricCell(
+                        label = stringResource(R.string.label_ipv4_gateway),
+                        value = active.ipv4Gateway,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                    )
+                    if (active.systemIpv4Gateway.isNotBlank() && active.systemIpv4Gateway != active.ipv4Gateway) {
+                        Text(
+                            text = "系统设置: ${active.systemIpv4Gateway}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        )
+                    }
+                }
             }
-            MetricCell(
-                label = stringResource(R.string.label_ipv4_dns),
-                value = active.ipv4DnsServers.joinToString("  ·  "),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_ipv4_dns),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (active.activeDnsOverrideNote.isNotBlank()) {
+                        SmallTagPill(
+                            text = active.activeDnsOverrideNote,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Text(
+                    text = active.ipv4DnsServers.joinToString("  ·  ").ifBlank {
+                        stringResource(R.string.value_not_detected)
+                    },
+                    style = MonoValueStyle,
+                    color = if (active.ipv4DnsServers.isEmpty()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
+                if (active.systemIpv4DnsServers.isNotEmpty() && active.systemIpv4DnsServers != active.ipv4DnsServers) {
+                    Text(
+                        text = "系统设置: ${active.systemIpv4DnsServers.joinToString(" · ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    )
+                }
+            }
 
             // IPv6 grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                MetricCell(
-                    label = stringResource(R.string.label_ipv6_gateway),
-                    value = active.ipv6Gateway,
-                    accentColor = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.weight(1f),
-                )
-                MetricCell(
-                    label = stringResource(R.string.label_ipv6_dns),
-                    value = active.ipv6DnsServers.joinToString("\n"),
-                    accentColor = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    MetricCell(
+                        label = stringResource(R.string.label_ipv6_gateway),
+                        value = active.ipv6Gateway,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                    )
+                    if (active.systemIpv6Gateway.isNotBlank() && active.systemIpv6Gateway != active.ipv6Gateway) {
+                        Text(
+                            text = "系统设置: ${active.systemIpv6Gateway}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    MetricCell(
+                        label = stringResource(R.string.label_ipv6_dns),
+                        value = active.ipv6DnsServers.joinToString("\n"),
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                    )
+                    if (active.systemIpv6DnsServers.isNotEmpty() && active.systemIpv6DnsServers != active.ipv6DnsServers) {
+                        Text(
+                            text = "系统设置: ${active.systemIpv6DnsServers.joinToString(" · ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        )
+                    }
+                }
             }
 
             // Action row
