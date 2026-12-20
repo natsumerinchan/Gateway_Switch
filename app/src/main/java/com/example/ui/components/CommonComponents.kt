@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -499,11 +500,13 @@ fun ScriptPreviewDialog(
                         .horizontalScroll(rememberScrollState())
                         .padding(14.dp),
                 ) {
-                    Text(
-                        text = script,
-                        style = MonoCodeStyle,
-                        color = ConsoleText,
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = script,
+                            style = MonoCodeStyle,
+                            color = ConsoleText,
+                        )
+                    }
                 }
             }
         },
@@ -548,11 +551,13 @@ fun ConfirmActionDialog(
             )
         },
         text = {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            SelectionContainer {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         },
         confirmButton = {
             Button(
@@ -599,11 +604,13 @@ fun NoRootWarningDialog(
             )
         },
         text = {
-            Text(
-                text = stringResource(R.string.dialog_no_root_message),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            SelectionContainer {
+                Text(
+                    text = stringResource(R.string.dialog_no_root_message),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         },
         confirmButton = {
             FilledTonalButton(

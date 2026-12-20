@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -146,11 +147,13 @@ fun ToolsScreen(
                     RootStatus.GRANTED -> "已成功获取 uid=0 权限，可直接切换 iproute2 策略路由表与 ndc DNS。"
                     RootStatus.DENIED_OR_MISSING -> "当前未检测到 Root 权限（常见于未解锁/未授权环境）。你仍可预览并复制生成的 Shell 脚本。"
                 }
-                Text(
-                    text = hint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                SelectionContainer {
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -227,11 +230,13 @@ fun ToolsScreen(
                         if (state.isUpdatingBootScript) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         }
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = statusColor,
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = statusColor,
+                            )
+                        }
                     }
                 }
 
@@ -408,21 +413,23 @@ fun ToolsScreen(
                             border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "${res.target} · ${if (res.success) "可达" else "不可达"}" +
-                                        (res.latencyMs?.let { " ($it ms)" } ?: ""),
-                                    style = MonoValueStyle,
-                                    color = color,
-                                )
-                                Text(
-                                    text = res.summary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            SelectionContainer {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "${res.target} · ${if (res.success) "可达" else "不可达"}" +
+                                            (res.latencyMs?.let { " ($it ms)" } ?: ""),
+                                        style = MonoValueStyle,
+                                        color = color,
+                                    )
+                                    Text(
+                                        text = res.summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -551,30 +558,32 @@ fun ToolsScreen(
                 AnimatedVisibility(visible = state.nslookupResult != null) {
                     state.nslookupResult?.let { res ->
                         val badgeColor = if (res.success) StatusSuccess else StatusError
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "${res.methodLabel}" + (res.durationMs?.let { " · $it ms" } ?: ""),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = badgeColor,
-                            )
-                            Surface(
-                                color = ConsoleBackground,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 80.dp, max = 260.dp),
-                            ) {
-                                Box(
+                        SelectionContainer {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "${res.methodLabel}" + (res.durationMs?.let { " · $it ms" } ?: ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeColor,
+                                )
+                                Surface(
+                                    color = ConsoleBackground,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
-                                        .verticalScroll(rememberScrollState())
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(12.dp),
+                                        .fillMaxWidth()
+                                        .heightIn(min = 80.dp, max = 260.dp),
                                 ) {
-                                    Text(
-                                        text = res.output,
-                                        style = MonoCodeStyle,
-                                        color = ConsoleText,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .verticalScroll(rememberScrollState())
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(12.dp),
+                                    ) {
+                                        Text(
+                                            text = res.output,
+                                            style = MonoCodeStyle,
+                                            color = ConsoleText,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -707,40 +716,44 @@ fun ToolsScreen(
                 AnimatedVisibility(visible = state.tracerouteResult != null) {
                     state.tracerouteResult?.let { res ->
                         val badgeColor = if (res.success) StatusSuccess else StatusError
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "${res.methodLabel}" + (res.durationMs?.let { " · $it ms" } ?: ""),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = badgeColor,
-                            )
-                            Surface(
-                                color = ConsoleBackground,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 100.dp, max = 300.dp),
-                            ) {
-                                Box(
+                        SelectionContainer {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "${res.methodLabel}" + (res.durationMs?.let { " · $it ms" } ?: ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeColor,
+                                )
+                                Surface(
+                                    color = ConsoleBackground,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
-                                        .verticalScroll(rememberScrollState())
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(12.dp),
+                                        .fillMaxWidth()
+                                        .heightIn(min = 100.dp, max = 300.dp),
                                 ) {
-                                    Text(
-                                        text = res.output,
-                                        style = MonoCodeStyle,
-                                        color = ConsoleText,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .verticalScroll(rememberScrollState())
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(12.dp),
+                                    ) {
+                                        Text(
+                                            text = res.output,
+                                            style = MonoCodeStyle,
+                                            color = ConsoleText,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                Text(
-                    text = stringResource(R.string.tools_traceroute_note),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                SelectionContainer {
+                    Text(
+                        text = stringResource(R.string.tools_traceroute_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -840,11 +853,13 @@ fun ToolsScreen(
                                 .horizontalScroll(rememberScrollState())
                                 .padding(12.dp),
                         ) {
-                            Text(
-                                text = state.routeDumpText,
-                                style = MonoCodeStyle,
-                                color = ConsoleText,
-                            )
+                            SelectionContainer {
+                                Text(
+                                    text = state.routeDumpText,
+                                    style = MonoCodeStyle,
+                                    color = ConsoleText,
+                                )
+                            }
                         }
                     }
                 }
@@ -857,11 +872,13 @@ fun ToolsScreen(
                 icon = Icons.Filled.Info,
                 title = stringResource(R.string.tools_note_title),
             ) {
-                Text(
-                    text = stringResource(R.string.tools_note_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                SelectionContainer {
+                    Text(
+                        text = stringResource(R.string.tools_note_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

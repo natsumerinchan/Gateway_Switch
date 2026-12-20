@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.Add
@@ -281,6 +283,7 @@ private fun CurrentNetworkHeroCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
+        SelectionContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -360,27 +363,29 @@ private fun CurrentNetworkHeroCard(
 
             // Interface selector chips when multiple interfaces detected
             if (interfaces.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    interfaces.forEach { snap ->
-                        FilterChip(
-                            selected = snap.interfaceName == active.interfaceName,
-                            onClick = { onSelectInterface(snap.interfaceName) },
-                            label = {
-                                Text(
-                                    text = snap.interfaceName,
-                                    style = MonoValueStyle.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                                selectedLabelColor = MaterialTheme.colorScheme.primary,
-                            ),
-                        )
+                DisableSelection {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        interfaces.forEach { snap ->
+                            FilterChip(
+                                selected = snap.interfaceName == active.interfaceName,
+                                onClick = { onSelectInterface(snap.interfaceName) },
+                                label = {
+                                    Text(
+                                        text = snap.interfaceName,
+                                        style = MonoValueStyle.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -512,55 +517,58 @@ private fun CurrentNetworkHeroCard(
             }
 
             // Action row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = onSaveCurrentAsProfile,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("save_current_network_button"),
+            DisableSelection {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.BookmarkAdd,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_save_current),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                OutlinedButton(
-                    onClick = onRestoreDhcp,
-                    enabled = !isRestoringDhcp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("restore_dhcp_button"),
-                ) {
-                    if (isRestoringDhcp) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
+                    FilledTonalButton(
+                        onClick = onSaveCurrentAsProfile,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("save_current_network_button"),
+                    ) {
                         Icon(
-                            imageVector = Icons.Filled.Restore,
+                            imageVector = Icons.Filled.BookmarkAdd,
                             contentDescription = null,
                             modifier = Modifier.size(17.dp),
                         )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_save_current),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_restore_dhcp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    OutlinedButton(
+                        onClick = onRestoreDhcp,
+                        enabled = !isRestoringDhcp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("restore_dhcp_button"),
+                    ) {
+                        if (isRestoringDhcp) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Restore,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_restore_dhcp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
+        }
         }
     }
 }
@@ -768,6 +776,7 @@ private fun GatewayProfileCard(
             },
         ),
     ) {
+        SelectionContainer {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -983,21 +992,23 @@ private fun GatewayProfileCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    IconButton(onClick = onPreviewScript) {
-                        Icon(
-                            imageVector = Icons.Filled.Terminal,
-                            contentDescription = stringResource(R.string.action_preview_script),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                    IconButton(onClick = onEdit) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = stringResource(R.string.action_edit),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
-                        )
+                    DisableSelection {
+                        IconButton(onClick = onPreviewScript) {
+                            Icon(
+                                imageVector = Icons.Filled.Terminal,
+                                contentDescription = stringResource(R.string.action_preview_script),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        IconButton(onClick = onEdit) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = stringResource(R.string.action_edit),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                     profile.lastAppliedAt?.let { ts ->
                         Text(
@@ -1011,45 +1022,48 @@ private fun GatewayProfileCard(
                     }
                 }
 
-                Button(
-                    onClick = onApply,
-                    enabled = !isBusy,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentColor,
-                        contentColor = Color(0xFF062020),
-                    ),
-                    modifier = Modifier.testTag("apply_profile_button_${profile.id}"),
-                ) {
-                    if (isApplying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = Color(0xFF062020),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.action_applying),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (profile.isLastApplied) Icons.AutoMirrored.Filled.AltRoute else Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.action_apply_now),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                DisableSelection {
+                    Button(
+                        onClick = onApply,
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = Color(0xFF062020),
+                        ),
+                        modifier = Modifier.testTag("apply_profile_button_${profile.id}"),
+                    ) {
+                        if (isApplying) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF062020),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_applying),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (profile.isLastApplied) Icons.AutoMirrored.Filled.AltRoute else Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.action_apply_now),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             }
+        }
         }
     }
 }
