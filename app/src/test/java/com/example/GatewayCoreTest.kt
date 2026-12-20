@@ -163,6 +163,8 @@ class GatewayCoreTest {
         ).getOrThrow()
 
         assertTrue(bootScript.startsWith("#!/system/bin/sh"))
+        assertTrue(bootScript.contains("ip() { /system/bin/ip \"\$@\"; }"))
+        assertTrue(bootScript.contains("/data/misc/net/rt_tables"))
         assertTrue(bootScript.contains("BOOT_DELAY=15"))
         assertTrue(bootScript.contains("sys.boot_completed"))
         assertTrue(bootScript.contains("LOG_FILE='${GatewayCommandBuilder.SERVICE_D_LOG_PATH}'"))
