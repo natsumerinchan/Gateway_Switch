@@ -227,7 +227,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _toastMessage.tryEmit("尚未应用过方案，请先在切换台应用一次方案后再预览")
             return
         }
-        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == profile.interfaceName }
+        val targetIface = resolveTargetInterface(profile)
+        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
         val result = GatewayCommandBuilder.buildServiceDBootScript(
             profile = profile,
             delaySeconds = ephemeral.value.bootDelaySeconds,
@@ -286,11 +287,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ephemeral.update { it.copy(isBootScriptInstalled = installed) }
     }
 
+    private fun resolveTargetInterface(profile: GatewayProfile): String {
+        return if (GatewayCommandBuilder.isAutoInterface(profile.interfaceName)) {
+            uiState.value.activeSnapshot.interfaceName
+        } else {
+            profile.interfaceName.trim()
+        }
+    }
+
     private suspend fun installOrUpdateBootScript(
         profile: GatewayProfile,
         emitToast: Boolean,
     ): Boolean {
-        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == profile.interfaceName }
+        val targetIface = resolveTargetInterface(profile)
+        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
         val bootScriptResult = GatewayCommandBuilder.buildServiceDBootScript(
             profile = profile,
             delaySeconds = ephemeral.value.bootDelaySeconds,
@@ -314,7 +324,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val shellResult = rootShell.execute(installResult.getOrThrow(), timeoutSeconds = 12)
         repository.recordExecutionLog(
             profileName = "写入开机脚本 · ${profile.name}",
-            interfaceName = profile.interfaceName,
+            interfaceName = if (GatewayCommandBuilder.isAutoInterface(profile.interfaceName)) {
+                GatewayCommandBuilder.AUTO_INTERFACE
+            } else {
+                profile.interfaceName
+            },
             result = shellResult,
         )
         val ok = shellResult.isSuccess
@@ -403,7 +417,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             GatewayProfile(
                 name = "",
                 description = "导入自 ${snap.interfaceName}",
-                interfaceName = snap.interfaceName,
+                interfaceName = GatewayCommandBuilder.AUTO_INTERFACE,
                 keepCurrentIpv4 = snap.ipv4Address.isBlank(),
                 ipv4Address = snap.ipv4Address,
                 ipv4Prefix = snap.ipv4Prefix,
@@ -417,7 +431,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             GatewayProfile(
                 name = "",
-                interfaceName = snap.interfaceName,
+                interfaceName = GatewayCommandBuilder.AUTO_INTERFACE,
                 keepCurrentIpv4 = true,
                 ipv4Prefix = 24,
                 ipv6Enabled = false,
@@ -468,18 +482,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewProfileScript(profile: GatewayProfile) {
-        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == profile.interfaceName }
+        val targetIface = resolveTargetInterface(profile)
+        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
+        val isAuto = GatewayCommandBuilder.isAutoInterface(profile.interfaceName)
         val result = GatewayCommandBuilder.buildApplyScript(
             profile = profile,
             knownNetId = snap?.netId,
             existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
             existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
+            overrideInterfaceName = null,
         )
         if (result.isSuccess) {
+            val suffix = if (isAuto) "（自动网卡）" else ""
             ephemeral.update {
                 it.copy(
                     scriptPreview = ScriptPreviewState(
-                        title = "脚本预览 · ${profile.name.ifBlank { "未命名方案" }}",
+                        title = "脚本预览 · ${profile.name.ifBlank { "未命名方案" }}$suffix",
                         script = result.getOrThrow(),
                     ),
                 )
@@ -523,12 +541,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyProfile(profile: GatewayProfile) {
-        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == profile.interfaceName }
+        val targetIface = resolveTargetInterface(profile)
+        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
         val scriptResult = GatewayCommandBuilder.buildApplyScript(
             profile = profile,
             knownNetId = snap?.netId,
             existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
             existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
+            overrideInterfaceName = targetIface,
         )
         if (scriptResult.isFailure) {
             _toastMessage.tryEmit(scriptResult.exceptionOrNull()?.message ?: "配置校验未通过")
@@ -546,12 +566,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = rootShell.execute(script, timeoutSeconds = 20)
             repository.recordExecutionLog(
                 profileName = profile.name,
-                interfaceName = profile.interfaceName,
+                interfaceName = targetIface,
                 result = result,
             )
             if (result.isSuccess) {
                 repository.markApplied(profile.id)
-                ephemeral.update { it.copy(selectedInterfaceName = profile.interfaceName) }
+                ephemeral.update { it.copy(selectedInterfaceName = targetIface) }
                 if (ephemeral.value.autoApplyOnBoot) {
                     val synced = installOrUpdateBootScript(profile, emitToast = false)
                     _toastMessage.tryEmit(

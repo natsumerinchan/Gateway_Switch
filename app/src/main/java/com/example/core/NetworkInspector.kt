@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
@@ -31,12 +32,17 @@ class NetworkInspector(
                 val lp = cm.getLinkProperties(net) ?: continue
                 val caps = cm.getNetworkCapabilities(net)
                 val name = lp.interfaceName ?: continue
-                // Prioritize wifi / ethernet networks
-                if (caps == null ||
+                // Include Wi-Fi, Ethernet, USB, and any other non-cellular / non-VPN LAN interface
+                val isLanTransport = caps == null ||
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_USB)) ||
+                    (!caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                        !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        isRelevantLanInterface(name)) ||
                     name == activeIfaceName
-                ) {
+                if (isLanTransport) {
                     val netId = net.toString().toIntOrNull()?.takeIf { it > 0 }
                         ?: ((net.networkHandle ushr 32).toInt().takeIf { it > 0 })
                     lpMap[name] = lp to netId
@@ -89,7 +95,7 @@ class NetworkInspector(
                 )
             }
 
-            // 2. Discover additional physical LAN interfaces (wlan*, eth*, rndis*, usb*)
+            // 2. Discover additional physical/LAN interfaces using denylist (supports arbitrary names)
             try {
                 val enumIfaces = NetworkInterface.getNetworkInterfaces()
                 if (enumIfaces != null) {
@@ -152,7 +158,7 @@ class NetworkInspector(
             val sorted = results.values.sortedWith(
                 compareByDescending<InterfaceSnapshot> { it.isDefaultActive }
                     .thenByDescending { it.isUp }
-                    .thenByDescending { it.interfaceName.startsWith("wlan") || it.interfaceName.startsWith("eth") }
+                    .thenByDescending { it.ipv4Address.isNotBlank() }
                     .thenBy { it.interfaceName },
             )
 
@@ -308,13 +314,42 @@ class NetworkInspector(
         return v4 to v6
     }
 
-    private fun isRelevantLanInterface(name: String): Boolean {
-        return name.startsWith("wlan") ||
-            name.startsWith("eth") ||
-            name.startsWith("enp") ||
-            name.startsWith("rndis") ||
-            name.startsWith("usb") ||
-            name.startsWith("ap")
+    companion object {
+        private val EXCLUDED_PREFIXES = listOf(
+            "dummy",
+            "rmnet",
+            "ccmni",
+            "pdp",
+            "clat",
+            "v4-",
+            "tun",
+            "tap",
+            "ppp",
+            "ip_vti",
+            "ip6_vti",
+            "ip6tnl",
+            "sit",
+            "gre",
+            "erspan",
+            "teql",
+            "ifb",
+            "bond",
+            "nflog",
+            "nfqueue",
+            "ipsec",
+            "xfrm",
+            "awdl",
+            "wimax",
+            "seth",
+        )
+
+        internal fun isRelevantLanInterface(name: String): Boolean {
+            val clean = name.trim()
+            if (clean.isEmpty() || !IpValidator.isValidInterfaceName(clean)) return false
+            val lower = clean.lowercase()
+            if (lower == "lo") return false
+            return EXCLUDED_PREFIXES.none { lower.startsWith(it) }
+        }
     }
 
     suspend fun testConnectivity(target: String, hasRoot: Boolean): PingResult =

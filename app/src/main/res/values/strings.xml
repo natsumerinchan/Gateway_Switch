@@ -62,6 +62,7 @@
     <string name="editor_field_name_hint">例如：旁路由 OpenWrt / 主路由直连</string>
     <string name="editor_field_desc">备注说明（可选）</string>
     <string name="editor_field_iface">目标网卡接口</string>
+    <string name="editor_field_iface_hint">选择 auto 可在 Wi-Fi、以太网、USB 网卡间共用同一方案，并兼容任意网卡名（如 wlan*、eth*、enx*、wlp*、usb* 等）；如需绑定固定网卡，请点击或手动输入网卡名。</string>
     <string name="editor_section_ipv4">IPv4 配置</string>
     <string name="editor_keep_ipv4_title">保留当前 IPv4 地址</string>
     <string name="editor_keep_ipv4_desc">开启后仅切换网关与 DNS，不刷新当前 IPv4（适合旁路由场景）</string>

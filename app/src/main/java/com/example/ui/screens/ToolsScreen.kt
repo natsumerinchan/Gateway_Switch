@@ -62,6 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.GatewayCommandBuilder
 import com.example.core.IpValidator
 import com.example.core.RootStatus
 import com.example.core.TracerouteIpMode
@@ -188,15 +189,22 @@ fun ToolsScreen(
                 }
 
                 val targetProfile = state.lastAppliedProfile
+                val targetIfaceLabel = targetProfile?.let { p ->
+                    if (GatewayCommandBuilder.isAutoInterface(p.interfaceName)) {
+                        "自动检测活跃网卡"
+                    } else {
+                        p.interfaceName
+                    }
+                }.orEmpty()
                 val statusText = when {
                     state.isUpdatingBootScript -> "正在更新 /data/adb/service.d/ 脚本…"
                     state.isBootScriptInstalled && targetProfile != null ->
                         stringResource(R.string.tools_boot_status_installed) + "\n" +
-                            stringResource(R.string.tools_boot_target, targetProfile.name, targetProfile.interfaceName)
+                            stringResource(R.string.tools_boot_target, targetProfile.name, targetIfaceLabel)
                     state.isBootScriptInstalled -> stringResource(R.string.tools_boot_status_installed)
                     targetProfile != null ->
                         stringResource(R.string.tools_boot_status_missing) + "\n" +
-                            stringResource(R.string.tools_boot_target, targetProfile.name, targetProfile.interfaceName)
+                            stringResource(R.string.tools_boot_target, targetProfile.name, targetIfaceLabel)
                     else -> stringResource(R.string.tools_boot_no_target)
                 }
                 val statusColor = if (state.isBootScriptInstalled) {

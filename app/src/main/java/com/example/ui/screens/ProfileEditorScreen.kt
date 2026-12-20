@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
@@ -118,7 +119,9 @@ fun ProfileEditorScreen(
     }
 
     val interfaceChoices = remember(availableInterfaces) {
-        (availableInterfaces.map { it.interfaceName } + listOf("wlan0", "eth0")).distinct()
+        (listOf(GatewayCommandBuilder.AUTO_INTERFACE) +
+            availableInterfaces.map { it.interfaceName } +
+            listOf("wlan0", "eth0")).distinct()
     }
 
     val prefixInt = ipv4PrefixText.toIntOrNull()
@@ -197,7 +200,9 @@ fun ProfileEditorScreen(
                 item {
                     OutlinedButton(
                         onClick = {
-                            iface = currentSnapshot.interfaceName
+                            if (!GatewayCommandBuilder.isAutoInterface(iface)) {
+                                iface = currentSnapshot.interfaceName
+                            }
                             if (currentSnapshot.ipv4Address.isNotBlank()) {
                                 ipv4Address = currentSnapshot.ipv4Address
                                 ipv4PrefixText = currentSnapshot.ipv4Prefix.toString()
@@ -308,13 +313,35 @@ fun ProfileEditorScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             interfaceChoices.forEach { choice ->
+                                val isAuto = choice == GatewayCommandBuilder.AUTO_INTERFACE
+                                val isSelected = if (isAuto) {
+                                    GatewayCommandBuilder.isAutoInterface(iface)
+                                } else {
+                                    iface == choice
+                                }
                                 FilterChip(
-                                    selected = iface == choice,
+                                    selected = isSelected,
                                     onClick = { iface = choice },
-                                    label = { Text(choice, style = MonoValueStyle) },
+                                    label = {
+                                        if (isAuto) {
+                                            Text("自动 (共用网卡)")
+                                        } else {
+                                            Text(choice, style = MonoValueStyle)
+                                        }
+                                    },
+                                    modifier = if (isAuto) {
+                                        Modifier.testTag("editor_iface_auto_chip")
+                                    } else {
+                                        Modifier
+                                    },
                                 )
                             }
                         }
+                        Text(
+                            text = stringResource(R.string.editor_field_iface_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Text(
                             text = stringResource(R.string.editor_section_color),
                             style = MaterialTheme.typography.labelMedium,

@@ -11,23 +11,86 @@ package com.example.core
 object GatewayCommandBuilder {
 
     const val NAT_CHAIN_NAME = "GWSW_DNS"
+    const val AUTO_INTERFACE = "auto"
     const val SERVICE_D_DIR = "/data/adb/service.d"
     const val SERVICE_D_SCRIPT_PATH = "/data/adb/service.d/99-gateway-switch.sh"
     const val SERVICE_D_LOG_PATH = "/data/adb/gateway-switch.log"
     private const val HEREDOC_EOF = "__GWSW_SERVICE_D_EOF__"
+
+    fun isAutoInterface(name: String): Boolean =
+        name.trim().equals(AUTO_INTERFACE, ignoreCase = true)
+
+    /**
+     * Emits a POSIX shell helper `detect_active_lan_iface` that finds the active non-cellular,
+     * non-VPN LAN interface regardless of vendor/kernel naming (e.g. wlan*, eth*, enp*, enx*,
+     * ens*, eno*, wlp*, mlan*, swlan*, usb*, rndis*, lan*, br*).
+     */
+    private fun buildDetectActiveLanIfaceHelper(): List<String> = listOf(
+        "is_lan_iface() {",
+        "  case \"\$1\" in",
+        "    ''|lo|dummy*|rmnet*|ccmni*|pdp*|clat*|v4-*|tun*|tap*|ppp*|ip_vti*|ip6_vti*|ip6tnl*|sit*|gre*|erspan*|teql*|ifb*|bond*|nflog*|nfqueue*|ipsec*|xfrm*|awdl*|wimax*|seth*)",
+        "      return 1 ;;",
+        "    *)",
+        "      return 0 ;;",
+        "  esac",
+        "}",
+        "detect_active_lan_iface() {",
+        "  CAND=\"\$(dumpsys connectivity 2>/dev/null | awk '",
+        "    /NetworkAgentInfo\\{/ { line=\$0; next }",
+        "    /Transports:/ && line != \"\" { trans=\$0 }",
+        "    /InterfaceName:/ {",
+        "      iface=\"\"",
+        "      if (match(\$0, /InterfaceName: [A-Za-z0-9._-]+/)) {",
+        "        iface=substr(\$0, RSTART+15, RLENGTH-15)",
+        "      }",
+        "      if (iface != \"\" && (line ~ /WIFI|ETHERNET|USB/ || trans ~ /WIFI|ETHERNET|USB/) && line !~ /CELLULAR|VPN/ && trans !~ /CELLULAR|VPN/) {",
+        "        print iface; exit",
+        "      }",
+        "    }",
+        "  ' | tr -d '\\r\\n ')\"",
+        "  if is_lan_iface \"\$CAND\"; then",
+        "    echo \"\$CAND\"; return",
+        "  fi",
+        "  for CAND in \$(ip -4 route show table all default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"dev\") print \$(i+1)}'); do",
+        "    if is_lan_iface \"\$CAND\"; then",
+        "      echo \"\$CAND\"; return",
+        "    fi",
+        "  done",
+        "  for CAND in \$(ip -6 route show table all default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"dev\") print \$(i+1)}'); do",
+        "    if is_lan_iface \"\$CAND\"; then",
+        "      echo \"\$CAND\"; return",
+        "    fi",
+        "  done",
+        "  for CAND in \$(ip -4 addr show scope global up 2>/dev/null | awk -F': ' '/^[0-9]+: /{name=\$2; sub(/@.*/, \"\", name); print name}'); do",
+        "    if is_lan_iface \"\$CAND\"; then",
+        "      echo \"\$CAND\"; return",
+        "    fi",
+        "  done",
+        "  echo \"\"",
+        "}",
+    )
 
     fun buildApplyScript(
         profile: GatewayProfile,
         knownNetId: Int? = null,
         existingIpv4Dns: List<String> = emptyList(),
         existingIpv6Dns: List<String> = emptyList(),
+        overrideInterfaceName: String? = null,
     ): Result<String> {
         val errors = IpValidator.validateProfile(profile)
         if (errors.isNotEmpty()) {
             return Result.failure(IllegalArgumentException(errors.first()))
         }
 
-        val iface = profile.interfaceName.trim()
+        val cleanOverride = overrideInterfaceName?.trim()
+        if (cleanOverride != null) {
+            if (!IpValidator.isValidInterfaceName(cleanOverride) || isAutoInterface(cleanOverride)) {
+                return Result.failure(IllegalArgumentException("目标网卡接口无效：$cleanOverride"))
+            }
+        }
+
+        val isDynamicAuto = cleanOverride == null && isAutoInterface(profile.interfaceName)
+        val iface = cleanOverride ?: profile.interfaceName.trim()
         val profileV4Dns = IpValidator.parseDnsList(profile.ipv4Dns)
         val profileV6Dns = if (profile.ipv6Enabled) IpValidator.parseDnsList(profile.ipv6Dns) else emptyList()
         val v4Dns = if (profileV4Dns.isNotEmpty()) profileV4Dns else existingIpv4Dns.filter { IpValidator.isValidIpv4(it) }
@@ -47,7 +110,18 @@ object GatewayCommandBuilder {
         lines += "if [ -x /system/bin/ip ]; then"
         lines += "  ip() { /system/bin/ip \"\$@\"; }"
         lines += "fi"
-        lines += "IFACE='$iface'"
+        if (isDynamicAuto) {
+            lines += "# 共用配置模式：动态探测当前活跃的局域网网卡（兼容任意网卡名）"
+            lines.addAll(buildDetectActiveLanIfaceHelper())
+            lines += "IFACE=\"\$(detect_active_lan_iface)\""
+            lines += "if [ -z \"\$IFACE\" ]; then"
+            lines += "  echo \"[ERROR] 未检测到活跃的局域网网卡（WLAN / 以太网 / USB）\" >&2"
+            lines += "  exit 1"
+            lines += "fi"
+            lines += "echo \"[INFO] 自动匹配活跃网卡: \$IFACE\""
+        } else {
+            lines += "IFACE='$iface'"
+        }
         lines += ""
         lines += "# 确保网卡处于 UP 状态"
         lines += "ip link set dev \$IFACE up 2>/dev/null || true"
@@ -289,7 +363,14 @@ object GatewayCommandBuilder {
             return Result.failure(IllegalArgumentException("网卡接口名称格式无效：$iface"))
         }
 
-        val isWifi = iface.startsWith("wlan") || iface.startsWith("wifi")
+        val isWifi = iface.startsWith("wlan") ||
+            iface.startsWith("wifi") ||
+            iface.startsWith("wlp") ||
+            iface.startsWith("wls") ||
+            iface.startsWith("wlo") ||
+            iface.startsWith("wlx") ||
+            iface.startsWith("mlan") ||
+            iface.startsWith("swlan")
         val script = buildString {
             appendLine("#!/system/bin/sh")
             appendLine("set -e")
@@ -396,6 +477,7 @@ object GatewayCommandBuilder {
         val safeDelay = delaySeconds.coerceIn(5, 120)
         val safeNameComment = profile.name.replace("\n", " ").replace("\r", " ")
         val safeNameSingleQuoted = safeNameComment.replace("'", "'\"'\"'")
+        val isAuto = isAutoInterface(profile.interfaceName)
         val iface = profile.interfaceName.trim()
         val applyBody = applyResult.getOrThrow()
             .lineSequence()
@@ -405,14 +487,19 @@ object GatewayCommandBuilder {
         val script = buildString {
             appendLine("#!/system/bin/sh")
             appendLine("# 由「网关切换」自动生成，供 Magisk / KernelSU / APatch service.d 开机执行")
-            appendLine("# 方案: $safeNameComment | 接口: $iface | 延迟: ${safeDelay}s")
+            appendLine("# 方案: $safeNameComment | 接口: ${if (isAuto) "自动检测 ($AUTO_INTERFACE)" else iface} | 延迟: ${safeDelay}s")
             appendLine("export PATH=\"/system/bin:/system/xbin:/vendor/bin:\$PATH\"")
             appendLine("if [ -x /system/bin/ip ]; then")
             appendLine("  ip() { /system/bin/ip \"\$@\"; }")
             appendLine("fi")
             appendLine("LOG_FILE='$SERVICE_D_LOG_PATH'")
-            appendLine("TARGET_IFACE='$iface'")
             appendLine("BOOT_DELAY=$safeDelay")
+            if (isAuto) {
+                buildDetectActiveLanIfaceHelper().forEach { appendLine(it) }
+                appendLine("TARGET_IFACE=''")
+            } else {
+                appendLine("TARGET_IFACE='$iface'")
+            }
             appendLine("")
             appendLine("(")
             appendLine("  printf '=== [%s] 开机自动应用开始: %s ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" '$safeNameSingleQuoted'")
@@ -424,18 +511,33 @@ object GatewayCommandBuilder {
             appendLine("  done")
             appendLine("  # 2. 按用户设置延迟等待网络栈稳定")
             appendLine("  sleep \"\$BOOT_DELAY\"")
-            appendLine("  # 3. 轮询等待目标网卡出现并 UP（最多 30 秒）")
-            appendLine("  WAIT_IF=0")
-            appendLine("  while [ \"\$WAIT_IF\" -lt 30 ]; do")
-            appendLine("    if ip link show dev \"\$TARGET_IFACE\" 2>/dev/null | grep -q 'UP'; then")
-            appendLine("      break")
-            appendLine("    fi")
-            appendLine("    sleep 2")
-            appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
-            appendLine("  done")
+            if (isAuto) {
+                appendLine("  # 3. 动态探测并等待活跃局域网网卡出现并 UP（最多 40 秒，兼容任意网卡名）")
+                appendLine("  WAIT_IF=0")
+                appendLine("  while [ \"\$WAIT_IF\" -lt 40 ]; do")
+                appendLine("    CAND_IF=\"\$(detect_active_lan_iface)\"")
+                appendLine("    if [ -n \"\$CAND_IF\" ] && ip link show dev \"\$CAND_IF\" 2>/dev/null | grep -q 'UP'; then")
+                appendLine("      TARGET_IFACE=\"\$CAND_IF\"")
+                appendLine("      break")
+                appendLine("    fi")
+                appendLine("    sleep 2")
+                appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
+                appendLine("  done")
+                appendLine("  echo \"[INFO] 开机探测到的活跃网卡: \${TARGET_IFACE:-暂未就绪}\"")
+            } else {
+                appendLine("  # 3. 轮询等待目标网卡出现并 UP（最多 30 秒）")
+                appendLine("  WAIT_IF=0")
+                appendLine("  while [ \"\$WAIT_IF\" -lt 30 ]; do")
+                appendLine("    if ip link show dev \"\$TARGET_IFACE\" 2>/dev/null | grep -q 'UP'; then")
+                appendLine("      break")
+                appendLine("    fi")
+                appendLine("    sleep 2")
+                appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
+                appendLine("  done")
+            }
             appendLine("  # 4. 简要等待 Android netd 创建策略路由表（最多 10 秒）")
             appendLine("  WAIT_TBL=0")
-            appendLine("  while [ \"\$WAIT_TBL\" -lt 10 ]; do")
+            appendLine("  while [ -n \"\$TARGET_IFACE\" ] && [ \"\$WAIT_TBL\" -lt 10 ]; do")
             appendLine("    if ip rule show 2>/dev/null | grep -qE \"oif \$TARGET_IFACE( |\$)|lookup \$TARGET_IFACE( |\$)\"; then")
             appendLine("      break")
             appendLine("    fi")

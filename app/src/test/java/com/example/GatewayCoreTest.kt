@@ -4,6 +4,7 @@ import com.example.core.DnsQueryClient
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.IpValidator
+import com.example.core.NetworkInspector
 import com.example.core.TracerouteIpMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -267,5 +268,90 @@ class GatewayCoreTest {
         assertEquals(1, parsed.records.size)
         assertEquals("93.184.216.34", parsed.records.first().value)
         assertEquals(60L, parsed.records.first().ttlSeconds)
+    }
+
+    @Test
+    fun autoSharedInterfaceAndArbitraryLanNames() {
+        val autoProfile = GatewayProfile(
+            name = "共用旁路由",
+            interfaceName = GatewayCommandBuilder.AUTO_INTERFACE,
+            keepCurrentIpv4 = true,
+            ipv4Gateway = "192.168.1.10",
+            ipv4Dns = "192.168.1.10",
+        )
+
+        // 1. Dynamic script (preview / boot) uses detect_active_lan_iface and excludes cellular/VPN
+        val dynamicScript = GatewayCommandBuilder.buildApplyScript(autoProfile).getOrThrow()
+        assertTrue(dynamicScript.contains("detect_active_lan_iface()"))
+        assertTrue(dynamicScript.contains("IFACE=\"\$(detect_active_lan_iface)\""))
+        assertTrue(dynamicScript.contains("rmnet*|ccmni*"))
+        assertTrue(dynamicScript.contains("tun*|tap*|ppp*"))
+
+        // 2. Explicit override targets arbitrary interface name directly
+        val overrideScript = GatewayCommandBuilder.buildApplyScript(
+            profile = autoProfile,
+            overrideInterfaceName = "enx00e04c680123",
+        ).getOrThrow()
+        assertTrue(overrideScript.contains("IFACE='enx00e04c680123'"))
+        assertFalse(overrideScript.contains("IFACE=\"\$(detect_active_lan_iface)\""))
+
+        // 3. Invalid override or literal "auto" override rejected
+        assertTrue(
+            GatewayCommandBuilder.buildApplyScript(autoProfile, overrideInterfaceName = "eth0;id").isFailure,
+        )
+        assertTrue(
+            GatewayCommandBuilder.buildApplyScript(autoProfile, overrideInterfaceName = "auto").isFailure,
+        )
+
+        // 4. Boot service.d script stays dynamic for auto profile
+        val bootScript = GatewayCommandBuilder.buildServiceDBootScript(autoProfile, delaySeconds = 15).getOrThrow()
+        assertTrue(bootScript.contains("自动检测 (auto)"))
+        assertTrue(bootScript.contains("CAND_IF=\"\$(detect_active_lan_iface)\""))
+        assertTrue(bootScript.contains("TARGET_IFACE=\"\$CAND_IF\""))
+
+        // 5. Restore DHCP treats non-wlan* wireless names as Wi-Fi
+        val wlpRestore = GatewayCommandBuilder.buildRestoreDhcpScript("wlp2s0").getOrThrow()
+        assertTrue(wlpRestore.contains("svc wifi disable"))
+        assertTrue(wlpRestore.contains("svc wifi enable"))
+
+        // 6. Denylist-based LAN interface discovery accepts arbitrary physical/USB LAN names
+        listOf(
+            "wlan0",
+            "eth0",
+            "enp0s3",
+            "enx00e04c680123",
+            "ens33",
+            "eno1",
+            "wlp2s0",
+            "mlan0",
+            "swlan0",
+            "usb0",
+            "rndis0",
+            "lan0",
+            "br0",
+        ).forEach { name ->
+            assertTrue("Expected LAN interface accepted: $name", NetworkInspector.isRelevantLanInterface(name))
+        }
+
+        // Rejects loopback, cellular, VPN, tunnel, dummy interfaces
+        listOf(
+            "",
+            "lo",
+            "rmnet_data0",
+            "ccmni0",
+            "pdp0",
+            "clat4",
+            "v4-rmnet_data0",
+            "tun0",
+            "tap0",
+            "ppp0",
+            "dummy0",
+            "ip_vti0",
+            "ip6tnl0",
+            "sit0",
+            "wlan0;id",
+        ).forEach { name ->
+            assertFalse("Expected non-LAN interface rejected: $name", NetworkInspector.isRelevantLanInterface(name))
+        }
     }
 }

@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.ui.MainUiState
@@ -208,6 +209,7 @@ fun SwitchboardScreen(
             items(state.profiles, key = { it.id }) { profile ->
                 GatewayProfileCard(
                     profile = profile,
+                    activeInterfaceName = state.activeSnapshot.interfaceName,
                     autoApplyOnBoot = state.isBootScriptInstalled,
                     isApplying = state.applyingProfileId == profile.id,
                     isBusy = state.applyingProfileId != null || state.isRestoringDhcp,
@@ -268,8 +270,17 @@ private fun CurrentNetworkHeroCard(
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center,
                     ) {
+                        val ifaceLower = active.interfaceName.lowercase()
+                        val isWired = ifaceLower.startsWith("eth") ||
+                            ifaceLower.startsWith("enp") ||
+                            ifaceLower.startsWith("enx") ||
+                            ifaceLower.startsWith("ens") ||
+                            ifaceLower.startsWith("eno") ||
+                            ifaceLower.startsWith("usb") ||
+                            ifaceLower.startsWith("rndis") ||
+                            ifaceLower.startsWith("lan")
                         Icon(
-                            imageVector = if (active.interfaceName.startsWith("eth")) {
+                            imageVector = if (isWired) {
                                 Icons.Filled.Lan
                             } else {
                                 Icons.Filled.Wifi
@@ -606,6 +617,7 @@ private fun EmptyProfilesCard(
 @Composable
 private fun GatewayProfileCard(
     profile: GatewayProfile,
+    activeInterfaceName: String,
     autoApplyOnBoot: Boolean,
     isApplying: Boolean,
     isBusy: Boolean,
@@ -758,7 +770,12 @@ private fun GatewayProfileCard(
                         )
                     }
                 }
-                SmallTagPill(text = profile.interfaceName, color = accentColor)
+                val ifaceBadge = if (GatewayCommandBuilder.isAutoInterface(profile.interfaceName)) {
+                    "自动 → $activeInterfaceName"
+                } else {
+                    profile.interfaceName
+                }
+                SmallTagPill(text = ifaceBadge, color = accentColor)
                 SmallTagPill(
                     text = if (profile.keepCurrentIpv4) {
                         stringResource(R.string.badge_route_dns_only)
