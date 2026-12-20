@@ -33,15 +33,17 @@ class NetworkInspector(
                 val caps = cm.getNetworkCapabilities(net)
                 val name = lp.interfaceName ?: continue
                 // Include Wi-Fi, Ethernet, USB, and any other non-cellular / non-VPN LAN interface
-                val isLanTransport = caps == null ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_USB)) ||
-                    (!caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                        !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                        isRelevantLanInterface(name)) ||
-                    name == activeIfaceName
+                val isLanTransport = (caps == null && isRelevantLanInterface(name)) ||
+                    (caps != null && (
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                caps.hasTransport(NetworkCapabilities.TRANSPORT_USB)) ||
+                            (!caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                                isRelevantLanInterface(name))
+                        )) ||
+                    (name == activeIfaceName && isRelevantLanInterface(name))
                 if (isLanTransport) {
                     val netId = net.toString().toIntOrNull()?.takeIf { it > 0 }
                         ?: ((net.networkHandle ushr 32).toInt().takeIf { it > 0 })
@@ -318,10 +320,20 @@ class NetworkInspector(
         private val EXCLUDED_PREFIXES = listOf(
             "dummy",
             "rmnet",
+            "r_rmnet",
+            "rev_rmnet",
             "ccmni",
             "pdp",
             "clat",
             "v4-",
+            "vgate",
+            "epdg",
+            "ims",
+            "qmap",
+            "p2p",
+            "wlan_p2p",
+            "wigig",
+            "veth",
             "tun",
             "tap",
             "ppp",

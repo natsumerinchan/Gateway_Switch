@@ -1,11 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -142,21 +136,11 @@ fun NetworkTopologyCanvas(
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val outline = MaterialTheme.colorScheme.outline
-    val transition = rememberInfiniteTransition(label = "topology_pulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pulse_progress",
-    )
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp),
+            .height(32.dp),
     ) {
         val w = size.width
         val h = size.height
@@ -169,7 +153,7 @@ fun NetworkTopologyCanvas(
 
         // Base dashed line: Device -> Gateway -> DNS
         drawLine(
-            color = outline.copy(alpha = 0.55f),
+            color = outline.copy(alpha = 0.5f),
             start = Offset(startX, y),
             end = Offset(endX, y),
             strokeWidth = 3f,
@@ -177,44 +161,39 @@ fun NetworkTopologyCanvas(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
         )
 
-        // Animated flow glow for IPv4 path
         if (isUp) {
-            val flowX1 = startX + (midX - startX) * pulse
             drawLine(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, activeColor, Color.Transparent),
-                    startX = (flowX1 - 60f).coerceAtLeast(startX),
-                    endX = (flowX1 + 60f).coerceAtMost(midX),
+                    colors = listOf(activeColor.copy(alpha = 0.35f), activeColor),
+                    startX = startX,
+                    endX = midX,
                 ),
-                start = Offset(startX, y - 2.5f),
-                end = Offset(midX, y - 2.5f),
-                strokeWidth = 4.5f,
+                start = Offset(startX, y),
+                end = Offset(midX, y),
+                strokeWidth = 4f,
                 cap = StrokeCap.Round,
             )
-
-            val flowX2 = midX + (endX - midX) * pulse
-            val secondBrushColor = if (hasIpv6) v6Color else activeColor
             drawLine(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, secondBrushColor, Color.Transparent),
-                    startX = (flowX2 - 60f).coerceAtLeast(midX),
-                    endX = (flowX2 + 60f).coerceAtMost(endX),
+                    colors = listOf(activeColor, if (hasIpv6) v6Color else activeColor.copy(alpha = 0.4f)),
+                    startX = midX,
+                    endX = endX,
                 ),
-                start = Offset(midX, y + 2.5f),
-                end = Offset(endX, y + 2.5f),
-                strokeWidth = 4.5f,
+                start = Offset(midX, y),
+                end = Offset(endX, y),
+                strokeWidth = 4f,
                 cap = StrokeCap.Round,
             )
         }
 
         // Nodes: Device, Gateway, DNS
-        drawCircle(color = activeColor.copy(alpha = 0.25f), radius = 14f, center = Offset(startX, y))
+        drawCircle(color = activeColor.copy(alpha = 0.22f), radius = 13f, center = Offset(startX, y))
         drawCircle(color = activeColor, radius = 6.5f, center = Offset(startX, y))
 
-        drawCircle(color = activeColor.copy(alpha = 0.22f), radius = 16f, center = Offset(midX, y))
+        drawCircle(color = activeColor.copy(alpha = 0.2f), radius = 15f, center = Offset(midX, y))
         drawCircle(color = activeColor, radius = 7.5f, center = Offset(midX, y))
 
-        drawCircle(color = v6Color.copy(alpha = 0.25f), radius = 14f, center = Offset(endX, y))
+        drawCircle(color = (if (hasIpv6) v6Color else activeColor).copy(alpha = 0.22f), radius = 13f, center = Offset(endX, y))
         drawCircle(color = if (hasIpv6) v6Color else activeColor, radius = 6.5f, center = Offset(endX, y))
     }
 }

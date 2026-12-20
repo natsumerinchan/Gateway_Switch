@@ -10,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,10 +21,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
@@ -105,109 +106,120 @@ fun SwitchboardScreen(
     onPreviewScript: (GatewayProfile) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Header row
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = stringResource(R.string.app_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RootStatusBadge(
-                        status = state.rootStatus,
-                        onClick = onCheckRoot,
-                    )
-                    IconButton(
-                        onClick = onRefreshNetwork,
-                        modifier = Modifier.testTag("refresh_network_button"),
-                    ) {
-                        if (state.isRefreshingNetwork) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = stringResource(R.string.refresh_network_desc),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = stringResource(R.string.app_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-        }
-
-        // Hero Current Network Card
-        item {
-            CurrentNetworkHeroCard(
-                interfaces = state.interfaces,
-                active = state.activeSnapshot,
-                isRestoringDhcp = state.isRestoringDhcp,
-                onSelectInterface = onSelectInterface,
-                onSaveCurrentAsProfile = onSaveCurrentAsProfile,
-                onRestoreDhcp = onRestoreDhcp,
-            )
-        }
-
-        // Profiles Section Title
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RootStatusBadge(
+                    status = state.rootStatus,
+                    onClick = onCheckRoot,
+                )
+                IconButton(
+                    onClick = onRefreshNetwork,
+                    modifier = Modifier.testTag("refresh_network_button"),
                 ) {
-                    Text(
-                        text = stringResource(R.string.profiles_section_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    if (state.profiles.isNotEmpty()) {
-                        SmallTagPill(
-                            text = "${state.profiles.size}",
-                            color = MaterialTheme.colorScheme.primary,
+                    if (state.isRefreshingNetwork) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.refresh_network_desc),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
         }
 
-        // Empty state or profile list
-        if (state.profiles.isEmpty()) {
-            item {
-                AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-                ) {
-                    EmptyProfilesCard(
-                        onSaveCurrent = onSaveCurrentAsProfile,
-                        onCreateNew = onCreateNewProfile,
+        // Hero Current Network Card
+        CurrentNetworkHeroCard(
+            interfaces = state.interfaces,
+            active = state.activeSnapshot,
+            isRestoringDhcp = state.isRestoringDhcp,
+            onSelectInterface = onSelectInterface,
+            onSaveCurrentAsProfile = onSaveCurrentAsProfile,
+            onRestoreDhcp = onRestoreDhcp,
+        )
+
+        // Profiles Section Title + inline New Profile button (avoids floating FAB seam artifacts)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.profiles_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                if (state.profiles.isNotEmpty()) {
+                    SmallTagPill(
+                        text = "${state.profiles.size}",
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
+            FilledTonalButton(
+                onClick = onCreateNewProfile,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("fab_new_profile"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.action_new_profile),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        // Empty state or profile list
+        if (state.profiles.isEmpty()) {
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+            ) {
+                EmptyProfilesCard(
+                    onSaveCurrent = onSaveCurrentAsProfile,
+                    onCreateNew = onCreateNewProfile,
+                )
+            }
         } else {
-            items(state.profiles, key = { it.id }) { profile ->
+            state.profiles.forEach { profile ->
                 GatewayProfileCard(
                     profile = profile,
                     activeInterfaceName = state.activeSnapshot.interfaceName,
@@ -459,12 +471,12 @@ private fun CurrentNetworkHeroCard(
                 }
             }
 
-            // IPv6 grid
-            Row(
+            // IPv6 section (full-width rows avoid mid-address wrapping)
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     MetricCell(
                         label = stringResource(R.string.label_ipv6_gateway),
                         value = active.ipv6Gateway,
@@ -478,7 +490,7 @@ private fun CurrentNetworkHeroCard(
                         )
                     }
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     MetricCell(
                         label = stringResource(R.string.label_ipv6_dns),
                         value = active.ipv6DnsServers.joinToString("\n"),
@@ -615,6 +627,7 @@ private fun EmptyProfilesCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GatewayProfileCard(
     profile: GatewayProfile,
@@ -755,12 +768,11 @@ private fun GatewayProfileCard(
                 }
             }
 
-            // Metadata pills row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            // Metadata pills row (wraps cleanly instead of clipping on narrow phones)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (profile.isLastApplied) {
                     SmallTagPill(text = stringResource(R.string.badge_applied), color = StatusSuccess)
@@ -835,40 +847,34 @@ private fun GatewayProfileCard(
                     }
                     if (profile.ipv6Enabled && (profile.ipv6Gateway.isNotBlank() || profile.ipv6Dns.isNotBlank())) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            if (profile.ipv6Gateway.isNotBlank()) {
-                                MetricCell(
-                                    label = "IPv6 网关",
-                                    value = profile.ipv6Gateway,
-                                    accentColor = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            if (profile.ipv6Dns.isNotBlank()) {
-                                MetricCell(
-                                    label = "IPv6 DNS",
-                                    value = profile.ipv6Dns,
-                                    accentColor = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
+                        if (profile.ipv6Gateway.isNotBlank()) {
+                            MetricCell(
+                                label = "IPv6 网关",
+                                value = profile.ipv6Gateway,
+                                accentColor = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        if (profile.ipv6Dns.isNotBlank()) {
+                            MetricCell(
+                                label = "IPv6 DNS",
+                                value = profile.ipv6Dns,
+                                accentColor = MaterialTheme.colorScheme.secondary,
+                            )
                         }
                     }
                 }
             }
 
-            // Bottom action bar
+            // Bottom action bar (keeps Apply button crisp and strictly single-line)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     IconButton(onClick = onPreviewScript) {
                         Icon(
@@ -891,6 +897,9 @@ private fun GatewayProfileCard(
                             text = formatShortTime(ts),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(end = 8.dp),
                         )
                     }
                 }
@@ -898,6 +907,7 @@ private fun GatewayProfileCard(
                 Button(
                     onClick = onApply,
                     enabled = !isBusy,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = accentColor,
                         contentColor = Color(0xFF062020),
@@ -911,7 +921,12 @@ private fun GatewayProfileCard(
                             color = Color(0xFF062020),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_applying), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = stringResource(R.string.action_applying),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     } else {
                         Icon(
                             imageVector = if (profile.isLastApplied) Icons.AutoMirrored.Filled.AltRoute else Icons.Filled.PlayArrow,
@@ -919,7 +934,12 @@ private fun GatewayProfileCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_apply_now), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = stringResource(R.string.action_apply_now),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }

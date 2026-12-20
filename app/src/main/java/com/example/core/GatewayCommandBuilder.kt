@@ -28,7 +28,7 @@ object GatewayCommandBuilder {
     private fun buildDetectActiveLanIfaceHelper(): List<String> = listOf(
         "is_lan_iface() {",
         "  case \"\$1\" in",
-        "    ''|lo|dummy*|rmnet*|ccmni*|pdp*|clat*|v4-*|tun*|tap*|ppp*|ip_vti*|ip6_vti*|ip6tnl*|sit*|gre*|erspan*|teql*|ifb*|bond*|nflog*|nfqueue*|ipsec*|xfrm*|awdl*|wimax*|seth*)",
+        "    ''|lo|dummy*|rmnet*|r_rmnet*|rev_rmnet*|ccmni*|pdp*|clat*|v4-*|vgate*|epdg*|ims*|qmap*|p2p*|wlan_p2p*|wigig*|veth*|tun*|tap*|ppp*|ip_vti*|ip6_vti*|ip6tnl*|sit*|gre*|erspan*|teql*|ifb*|bond*|nflog*|nfqueue*|ipsec*|xfrm*|awdl*|wimax*|seth*)",
         "      return 1 ;;",
         "    *)",
         "      return 0 ;;",
