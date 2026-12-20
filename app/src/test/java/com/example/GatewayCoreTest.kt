@@ -114,4 +114,23 @@ class GatewayCoreTest {
         assertTrue(script.contains("ip -4 route replace '10.0.2.1/32' dev \$IFACE scope link"))
         assertTrue(script.contains("onlink"))
     }
+
+    @Test
+    fun ipv6DnsOnlyPreservesExistingIpv4DnsAndUsesKnownNetId() {
+        val profile = GatewayProfile(
+            name = "仅改 IPv6 DNS",
+            interfaceName = "wlan0",
+            keepCurrentIpv4 = true,
+            ipv6Enabled = true,
+            ipv6Dns = "2400:3200::1, 2402:4e00::",
+        )
+        val script = GatewayCommandBuilder.buildApplyScript(
+            profile = profile,
+            knownNetId = 104,
+            existingIpv4Dns = listOf("192.168.1.1"),
+        ).getOrThrow()
+        assertTrue(script.contains("NETID=\"104\""))
+        assertTrue(script.contains("'192.168.1.1' '2400:3200::1' '2402:4e00::'"))
+        assertTrue(script.contains("ndc resolver flushnet"))
+    }
 }

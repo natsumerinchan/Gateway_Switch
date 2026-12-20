@@ -29,6 +29,7 @@ data class GatewayProfile(
 
 data class InterfaceSnapshot(
     val interfaceName: String,
+    val netId: Int? = null,
     val isUp: Boolean = false,
     val isDefaultActive: Boolean = false,
     val ipv4Address: String = "",

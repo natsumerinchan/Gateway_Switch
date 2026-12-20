@@ -24,7 +24,7 @@ class NetworkInspector(
             val activeLp: LinkProperties? = activeNetwork?.let { cm.getLinkProperties(it) }
             val activeIfaceName = activeLp?.interfaceName
 
-            val lpMap = mutableMapOf<String, LinkProperties>()
+            val lpMap = mutableMapOf<String, Pair<LinkProperties, Int?>>()
             @Suppress("DEPRECATION")
             val allNetworks = cm.allNetworks
             for (net in allNetworks) {
@@ -37,14 +37,17 @@ class NetworkInspector(
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
                     name == activeIfaceName
                 ) {
-                    lpMap[name] = lp
+                    val netId = net.toString().toIntOrNull()?.takeIf { it > 0 }
+                        ?: ((net.networkHandle ushr 32).toInt().takeIf { it > 0 })
+                    lpMap[name] = lp to netId
                 }
             }
 
             val results = mutableMapOf<String, InterfaceSnapshot>()
 
             // 1. Collect from ConnectivityManager LinkProperties (most accurate for DNS + gateways)
-            for ((name, lp) in lpMap) {
+            for ((name, pair) in lpMap) {
+                val (lp, netId) = pair
                 val v4Link = lp.linkAddresses.firstOrNull { it.address is Inet4Address }
                 val v4Addr = v4Link?.address?.hostAddress.orEmpty()
                 val v4Prefix = v4Link?.prefixLength ?: 24
@@ -67,6 +70,7 @@ class NetworkInspector(
 
                 results[name] = InterfaceSnapshot(
                     interfaceName = name,
+                    netId = netId,
                     isUp = true,
                     isDefaultActive = name == activeIfaceName,
                     ipv4Address = v4Addr,
@@ -115,11 +119,12 @@ class NetworkInspector(
                 // Ignore interface enumeration failures on restricted builds
             }
 
-            // 3. Optionally enrich default gateways directly from kernel routing table via root
+            // 3. Optionally enrich default gateways & live resolver DNS via root
             if (useRootEnrichment) {
+                val resolverDump = rootShell.execute("dumpsys dnsresolver 2>/dev/null", timeoutSeconds = 5)
                 for ((name, snap) in results.toMap()) {
                     if (!IpValidator.isValidInterfaceName(name)) continue
-                    val enriched = enrichFromIpRoute(snap)
+                    val enriched = enrichFromRoot(snap, if (resolverDump.isSuccess) resolverDump.stdout else "")
                     results[name] = enriched
                 }
             }
@@ -139,10 +144,15 @@ class NetworkInspector(
             }
         }
 
-    private suspend fun enrichFromIpRoute(snapshot: InterfaceSnapshot): InterfaceSnapshot {
+    private suspend fun enrichFromRoot(
+        snapshot: InterfaceSnapshot,
+        dnsResolverDump: String,
+    ): InterfaceSnapshot {
         val iface = snapshot.interfaceName
         var v4Gw = snapshot.ipv4Gateway
         var v6Gw = snapshot.ipv6Gateway
+        var v4Dns = snapshot.ipv4DnsServers
+        var v6Dns = snapshot.ipv6DnsServers
 
         val v4Res = rootShell.execute("ip -4 route show table all dev '$iface'", timeoutSeconds = 4)
         if (v4Res.isSuccess && v4Res.stdout.isNotBlank()) {
@@ -160,7 +170,21 @@ class NetworkInspector(
             }
         }
 
-        return snapshot.copy(ipv4Gateway = v4Gw, ipv6Gateway = v6Gw)
+        val netId = snapshot.netId
+        if (netId != null && dnsResolverDump.isNotBlank()) {
+            val (resolverV4, resolverV6) = parseDnsResolverServers(dnsResolverDump, netId)
+            if (resolverV4.isNotEmpty() || resolverV6.isNotEmpty()) {
+                v4Dns = resolverV4
+                v6Dns = resolverV6
+            }
+        }
+
+        return snapshot.copy(
+            ipv4Gateway = v4Gw,
+            ipv6Gateway = v6Gw,
+            ipv4DnsServers = v4Dns,
+            ipv6DnsServers = v6Dns,
+        )
     }
 
     private fun parseDefaultGateway(routeOutput: String): String? {
@@ -170,6 +194,53 @@ class NetworkInspector(
             if (match != null) return match.groupValues[1]
         }
         return null
+    }
+
+    internal fun parseDnsResolverServers(dump: String, targetNetId: Int): Pair<List<String>, List<String>> {
+        val v4 = mutableListOf<String>()
+        val v6 = mutableListOf<String>()
+        val netIdHeaderRegex = Regex("""^\s*NetId:\s*(\d+)\b""", RegexOption.IGNORE_CASE)
+        val serverSectionRegex = Regex("""^\s*DNS servers:""", RegexOption.IGNORE_CASE)
+        val serverEntryRegex = Regex("""^\s*([0-9a-fA-F:.]+)\s*\(""")
+
+        var inTargetNet = false
+        var inServersSection = false
+
+        for (line in dump.lineSequence()) {
+            val headerMatch = netIdHeaderRegex.find(line)
+            if (headerMatch != null) {
+                val id = headerMatch.groupValues[1].toIntOrNull()
+                if (inTargetNet && id != targetNetId) break
+                inTargetNet = (id == targetNetId)
+                inServersSection = false
+                continue
+            }
+            if (!inTargetNet) continue
+
+            if (serverSectionRegex.containsMatchIn(line)) {
+                inServersSection = true
+                continue
+            }
+            if (inServersSection) {
+                val entryMatch = serverEntryRegex.find(line)
+                if (entryMatch != null) {
+                    val ip = entryMatch.groupValues[1].trim()
+                    when {
+                        IpValidator.isValidIpv4(ip) && !v4.contains(ip) -> v4.add(ip)
+                        IpValidator.isValidIpv6(ip) && !v6.contains(ip) -> v6.add(ip)
+                    }
+                } else if (line.isNotBlank() && !line.trimStart().startsWith("No ")) {
+                    // Also handle plain IP-only server lines without stats parentheses
+                    val token = line.trim().split(" ", "\t").firstOrNull().orEmpty()
+                    when {
+                        IpValidator.isValidIpv4(token) && !v4.contains(token) -> v4.add(token)
+                        IpValidator.isValidIpv6(token) && !v6.contains(token) -> v6.add(token)
+                        else -> inServersSection = false
+                    }
+                }
+            }
+        }
+        return v4 to v6
     }
 
     private fun isRelevantLanInterface(name: String): Boolean {

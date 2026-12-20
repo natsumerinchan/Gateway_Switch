@@ -6,18 +6,28 @@ package com.example.core
  */
 object GatewayCommandBuilder {
 
-    fun buildApplyScript(profile: GatewayProfile): Result<String> {
+    fun buildApplyScript(
+        profile: GatewayProfile,
+        knownNetId: Int? = null,
+        existingIpv4Dns: List<String> = emptyList(),
+        existingIpv6Dns: List<String> = emptyList(),
+    ): Result<String> {
         val errors = IpValidator.validateProfile(profile)
         if (errors.isNotEmpty()) {
             return Result.failure(IllegalArgumentException(errors.first()))
         }
 
         val iface = profile.interfaceName.trim()
-        val v4Dns = IpValidator.parseDnsList(profile.ipv4Dns)
-        val v6Dns = if (profile.ipv6Enabled) IpValidator.parseDnsList(profile.ipv6Dns) else emptyList()
-        val allDns = (v4Dns + v6Dns).distinct()
+        val profileV4Dns = IpValidator.parseDnsList(profile.ipv4Dns)
+        val profileV6Dns = if (profile.ipv6Enabled) IpValidator.parseDnsList(profile.ipv6Dns) else emptyList()
+        // If user only specifies one family's DNS, keep the other family's valid existing DNS so ndc doesn't wipe it
+        val v4Dns = if (profileV4Dns.isNotEmpty()) profileV4Dns else existingIpv4Dns.filter { IpValidator.isValidIpv4(it) }
+        val v6Dns = if (profileV6Dns.isNotEmpty()) profileV6Dns else existingIpv6Dns.filter { IpValidator.isValidIpv6(it) }
+        val hasProfileDns = profileV4Dns.isNotEmpty() || profileV6Dns.isNotEmpty()
+        val allDns = if (hasProfileDns) (v4Dns + v6Dns).distinct() else emptyList()
         val v4Gw = profile.ipv4Gateway.trim()
         val v6Gw = if (profile.ipv6Enabled) IpValidator.stripZoneId(profile.ipv6Gateway) else ""
+        val sanitizedNetId = knownNetId?.takeIf { it > 0 }
 
         val lines = mutableListOf<String>()
         lines += "#!/system/bin/sh"
@@ -103,27 +113,64 @@ object GatewayCommandBuilder {
             lines += ""
         }
 
-        // Step 4: IPv4 & IPv6 DNS via ndc resolver (Android 7-15+ compatible)
+        // Step 4: IPv4 & IPv6 DNS via ndc resolver (Android 7-16+ compatible)
         if (allDns.isNotEmpty()) {
             val dnsArgs = allDns.joinToString(" ") { "'$it'" }
-            lines += "# 4. 通过 Android netd/ndc 动态更新 DNS"
-            lines += "NETID=\"\""
-            lines += "if command -v ndc >/dev/null 2>&1; then"
-            lines += "  NETID=\"\$(ndc network interface list 2>/dev/null | awk -v i=\"\$IFACE\" '\$2==i{print \$1}' | head -n1)\""
-            lines += "fi"
+            lines += "# 4. 通过 Android netd/dnsresolver 动态更新 DNS（兼容 Android 7~16+）"
+            if (profileV4Dns.isEmpty() && v4Dns.isNotEmpty()) {
+                lines += "echo \"[INFO] 未指定 IPv4 DNS，保留现有 IPv4 DNS: ${v4Dns.joinToString(", ")}\""
+            }
+            if (profileV6Dns.isEmpty() && v6Dns.isNotEmpty()) {
+                lines += "echo \"[INFO] 未指定 IPv6 DNS，保留现有 IPv6 DNS: ${v6Dns.joinToString(", ")}\""
+            }
+            lines += "NETID=\"${sanitizedNetId?.toString() ?: ""}\""
+            lines += "# 回退 1: 解析 dumpsys connectivity（兼容 network{104}、netId=104 与 NetId: 104 格式）"
             lines += "if [ -z \"\$NETID\" ]; then"
-            lines += "  NETID=\"\$(dumpsys connectivity 2>/dev/null | grep -B 4 -A 8 \"InterfaceName: \$IFACE\" | grep -oE 'netId=[0-9]+' | head -n1 | cut -d= -f2)\""
+            lines += "  NETID=\"\$(dumpsys connectivity 2>/dev/null | awk -v iface=\"\$IFACE\" '"
+            lines += "    /network\\{[0-9]+\\}/ { match(\$0, /network\\{[0-9]+\\}/); cur=substr(\$0, RSTART+8, RLENGTH-9) }"
+            lines += "    /netId=[0-9]+/ { match(\$0, /netId=[0-9]+/); cur=substr(\$0, RSTART+6, RLENGTH-6) }"
+            lines += "    /NetId: [0-9]+/ { match(\$0, /NetId: [0-9]+/); cur=substr(\$0, RSTART+7, RLENGTH-7) }"
+            lines += "    \$0 ~ (\"InterfaceName: \" iface \"([ ,}]|\$)\") && cur != \"\" { print cur; exit }"
+            lines += "  ')\""
+            lines += "fi"
+            lines += "# 回退 2: 解析 dumpsys netd 接口映射"
+            lines += "if [ -z \"\$NETID\" ]; then"
+            lines += "  NETID=\"\$(dumpsys netd 2>/dev/null | awk -v i=\"\$IFACE\" '/^ +[0-9]+ / && index(\$0, i) > 0 {print \$1; exit}')\""
+            lines += "fi"
+            lines += "# 回退 3: 旧版 Android ndc network interface list"
+            lines += "if [ -z \"\$NETID\" ] && command -v ndc >/dev/null 2>&1; then"
+            lines += "  NETID=\"\$(ndc network interface list 2>/dev/null | awk -v i=\"\$IFACE\" '\$2==i && \$1 ~ /^[0-9]+$/ {print \$1; exit}')\""
+            lines += "fi"
+            lines += "# 回退 4: 从 dumpsys connectivity 读取 Active default network"
+            lines += "if [ -z \"\$NETID\" ]; then"
+            lines += "  NETID=\"\$(dumpsys connectivity 2>/dev/null | grep -oE 'Active default network: [0-9]+' | head -n1 | grep -oE '[0-9]+')\""
             lines += "fi"
             lines += "if [ -n \"\$NETID\" ] && command -v ndc >/dev/null 2>&1; then"
-            lines += "  ndc resolver setnetdns \"\$NETID\" \"\" $dnsArgs"
-            lines += "  echo \"[OK] ndc DNS 已更新 (netId=\$NETID): ${allDns.joinToString(", ")}\""
+            lines += "  if NDC_OUT=\"\$(ndc resolver setnetdns \"\$NETID\" \"\" $dnsArgs 2>&1)\"; then"
+            lines += "    echo \"[NDC] \$NDC_OUT\""
+            lines += "    case \"\$NDC_OUT\" in"
+            lines += "      400*|500*)"
+            lines += "        echo \"[ERROR] ndc resolver setnetdns 返回错误，请检查上方 [NDC] 输出\""
+            lines += "        exit 1"
+            lines += "        ;;"
+            lines += "      *)"
+            lines += "        ndc resolver flushnet \"\$NETID\" >/dev/null 2>&1 || true"
+            lines += "        echo \"[OK] DNS 已更新 (netId=\$NETID): ${allDns.joinToString(", ")}\""
+            lines += "        ;;"
+            lines += "    esac"
+            lines += "  else"
+            lines += "    echo \"[ERROR] ndc resolver setnetdns 执行失败: \$NDC_OUT\""
+            lines += "    exit 1"
+            lines += "  fi"
             lines += "else"
-            lines += "  echo \"[WARN] 未获取到 netId，尝试兼容方式写入 net.dns 属性\""
-            allDns.take(4).forEachIndexed { idx, dns ->
-                lines += "  setprop net.dns${idx + 1} '$dns' || true"
-            }
+            lines += "  echo \"[ERROR] 未获取到 netId 或系统缺少 ndc 命令；Android 8+ 已忽略 net.dns* 属性，请先刷新当前网络状态后重试\""
+            lines += "  exit 1"
             lines += "fi"
-            // Always update interface property hint for debugging compatibility
+            lines += "PDNS_MODE=\"\$(settings get global private_dns_mode 2>/dev/null || echo off)\""
+            lines += "if [ \"\$PDNS_MODE\" = \"hostname\" ]; then"
+            lines += "  echo \"[WARN] 检测到系统已开启私人 DNS (DoT: hostname)，可能绕过局域网 IPv4/IPv6 DNS\""
+            lines += "fi"
+            // Update interface property hint for legacy tools compatibility
             if (v4Dns.isNotEmpty()) {
                 lines += "setprop dhcp.\$IFACE.dns1 '${v4Dns[0]}' 2>/dev/null || true"
                 if (v4Dns.size > 1) {

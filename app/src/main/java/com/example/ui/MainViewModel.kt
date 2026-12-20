@@ -238,7 +238,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewProfileScript(profile: GatewayProfile) {
-        val result = GatewayCommandBuilder.buildApplyScript(profile)
+        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == profile.interfaceName }
+        val result = GatewayCommandBuilder.buildApplyScript(
+            profile = profile,
+            knownNetId = snap?.netId,
+            existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
+            existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
+        )
         if (result.isSuccess) {
             ephemeral.update {
                 it.copy(
@@ -287,7 +293,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyProfile(profile: GatewayProfile) {
-        val scriptResult = GatewayCommandBuilder.buildApplyScript(profile)
+        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == profile.interfaceName }
+        val scriptResult = GatewayCommandBuilder.buildApplyScript(
+            profile = profile,
+            knownNetId = snap?.netId,
+            existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
+            existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
+        )
         if (scriptResult.isFailure) {
             _toastMessage.tryEmit(scriptResult.exceptionOrNull()?.message ?: "配置校验未通过")
             return

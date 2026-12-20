@@ -298,7 +298,12 @@ private fun CurrentNetworkHeroCard(
                                     ),
                             )
                             Text(
-                                text = "${active.interfaceName} · ${if (active.isUp) "已连接" else "未连接"}",
+                                text = buildString {
+                                    append(active.interfaceName)
+                                    active.netId?.let { append(" · netId ").append(it) }
+                                    append(" · ")
+                                    append(if (active.isUp) "已连接" else "未连接")
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
