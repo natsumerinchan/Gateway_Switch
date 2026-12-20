@@ -190,10 +190,11 @@ fun ToolsScreen(
 
                 val targetProfile = state.lastAppliedProfile
                 val targetIfaceLabel = targetProfile?.let { p ->
-                    if (GatewayCommandBuilder.isAutoInterface(p.interfaceName)) {
-                        "自动检测活跃网卡"
-                    } else {
-                        p.interfaceName
+                    val list = IpValidator.parseInterfaceList(p.interfaceName)
+                    when {
+                        GatewayCommandBuilder.isAutoInterface(p.interfaceName) -> "自动检测活跃网卡"
+                        list.size > 1 -> list.joinToString(" / ")
+                        else -> list.firstOrNull() ?: p.interfaceName
                     }
                 }.orEmpty()
                 val statusText = when {

@@ -76,6 +76,7 @@ import com.example.R
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
+import com.example.core.IpValidator
 import com.example.ui.MainUiState
 import com.example.ui.components.MetricCell
 import com.example.ui.components.NetworkTopologyCanvas
@@ -770,10 +771,14 @@ private fun GatewayProfileCard(
                         )
                     }
                 }
-                val ifaceBadge = if (GatewayCommandBuilder.isAutoInterface(profile.interfaceName)) {
-                    "自动 → $activeInterfaceName"
-                } else {
-                    profile.interfaceName
+                val ifaceList = IpValidator.parseInterfaceList(profile.interfaceName)
+                val ifaceBadge = when {
+                    GatewayCommandBuilder.isAutoInterface(profile.interfaceName) ->
+                        "自动 → $activeInterfaceName"
+                    ifaceList.size > 1 ->
+                        ifaceList.joinToString(" / ")
+                    else ->
+                        ifaceList.firstOrNull() ?: profile.interfaceName
                 }
                 SmallTagPill(text = ifaceBadge, color = accentColor)
                 SmallTagPill(

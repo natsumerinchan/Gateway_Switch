@@ -89,8 +89,10 @@ object GatewayCommandBuilder {
             }
         }
 
+        val selectedIfaces = IpValidator.parseInterfaceList(profile.interfaceName)
         val isDynamicAuto = cleanOverride == null && isAutoInterface(profile.interfaceName)
-        val iface = cleanOverride ?: profile.interfaceName.trim()
+        val isMultiIface = cleanOverride == null && !isDynamicAuto && selectedIfaces.size > 1
+        val singleIface = cleanOverride ?: selectedIfaces.first()
         val profileV4Dns = IpValidator.parseDnsList(profile.ipv4Dns)
         val profileV6Dns = if (profile.ipv6Enabled) IpValidator.parseDnsList(profile.ipv6Dns) else emptyList()
         val v4Dns = if (profileV4Dns.isNotEmpty()) profileV4Dns else existingIpv4Dns.filter { IpValidator.isValidIpv4(it) }
@@ -99,7 +101,7 @@ object GatewayCommandBuilder {
         val allDns = if (hasProfileDns) (v4Dns + v6Dns).distinct() else emptyList()
         val v4Gw = profile.ipv4Gateway.trim()
         val v6Gw = if (profile.ipv6Enabled) IpValidator.stripZoneId(profile.ipv6Gateway) else ""
-        val sanitizedNetId = knownNetId?.takeIf { it > 0 }
+        val sanitizedNetId = if (!isMultiIface) knownNetId?.takeIf { it > 0 } else null
 
         val lines = mutableListOf<String>()
         lines += "#!/system/bin/sh"
@@ -110,22 +112,6 @@ object GatewayCommandBuilder {
         lines += "if [ -x /system/bin/ip ]; then"
         lines += "  ip() { /system/bin/ip \"\$@\"; }"
         lines += "fi"
-        if (isDynamicAuto) {
-            lines += "# 共用配置模式：动态探测当前活跃的局域网网卡（兼容任意网卡名）"
-            lines.addAll(buildDetectActiveLanIfaceHelper())
-            lines += "IFACE=\"\$(detect_active_lan_iface)\""
-            lines += "if [ -z \"\$IFACE\" ]; then"
-            lines += "  echo \"[ERROR] 未检测到活跃的局域网网卡（WLAN / 以太网 / USB）\" >&2"
-            lines += "  exit 1"
-            lines += "fi"
-            lines += "echo \"[INFO] 自动匹配活跃网卡: \$IFACE\""
-        } else {
-            lines += "IFACE='$iface'"
-        }
-        lines += ""
-        lines += "# 确保网卡处于 UP 状态"
-        lines += "ip link set dev \$IFACE up 2>/dev/null || true"
-        lines += ""
         lines += "# 查找 Android 策略路由对应的接口路由表（排除 main/local/default，并将数字 ID 解析为表名如 wlan0）"
         lines += "resolve_table_name() {"
         lines += "  RAW=\"\$(printf '%s' \"\$1\" | tr -d '\\r\\n ')\""
@@ -154,193 +140,112 @@ object GatewayCommandBuilder {
         lines += "    resolve_table_name \"\$RT\""
         lines += "  done | awk 'NF && !seen[\$0]++'"
         lines += "}"
-        lines += "ALL_TABLES=\"\$(find_tables | tr '\\n' ' ' | sed 's/ *\$//')\""
-        lines += "TABLE=\"\$(echo \"\$ALL_TABLES\" | awk '{print \$1}')\""
-        lines += "echo \"[INFO] iface=\$IFACE tables=\${ALL_TABLES:-main} ip_bin=\$( [ -x /system/bin/ip ] && echo /system/bin/ip || command -v ip || echo missing )\""
         lines += ""
 
-        // Step 1: Non-destructive IPv4 address switch
-        if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
-            val ip = profile.ipv4Address.trim()
-            val prefix = profile.ipv4Prefix
-            val newCidr = "$ip/$prefix"
-            lines += "# 1. 无缝切换静态 IPv4 地址（先添加后清理旧地址，防止 netd 销毁策略路由表）"
-            lines += "ip -4 addr replace '$newCidr' brd + dev \$IFACE 2>/dev/null || ip -4 addr add '$newCidr' brd + dev \$IFACE 2>/dev/null || true"
-            lines += "for OLD_ADDR in \$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}'); do"
-            lines += "  if [ \"\$OLD_ADDR\" != '$newCidr' ]; then"
-            lines += "    ip -4 addr del \"\$OLD_ADDR\" dev \$IFACE 2>/dev/null || true"
+        if (isMultiIface) {
+            val joined = selectedIfaces.joinToString(" ")
+            lines += "# 多网卡模式：对所选网卡中当前已连接/UP 的接口逐一应用配置"
+            lines += "TARGET_IFACES='$joined'"
+            lines += "MATCHED_ANY=0"
+            lines += "NEED_NAT_DNS=0"
+            lines += "for IFACE in \$TARGET_IFACES; do"
+            lines += "  if ! ip link show dev \"\$IFACE\" 2>/dev/null | grep -q 'UP'; then"
+            lines += "    echo \"[INFO] 跳过未连接网卡: \$IFACE\""
+            lines += "    continue"
             lines += "  fi"
+            lines += "  MATCHED_ANY=1"
+            lines += "  echo \"[INFO] === 正在应用网卡: \$IFACE ===\""
+            appendInterfaceConfigLines(
+                lines = lines,
+                indent = "  ",
+                profile = profile,
+                v4Gw = v4Gw,
+                v6Gw = v6Gw,
+            )
+            if (allDns.isNotEmpty()) {
+                appendNdcDnsLines(
+                    lines = lines,
+                    indent = "  ",
+                    allDns = allDns,
+                    sanitizedNetId = null,
+                    profileV4Dns = profileV4Dns,
+                    profileV6Dns = profileV6Dns,
+                    v4Dns = v4Dns,
+                    v6Dns = v6Dns,
+                    setNeedNatFlag = true,
+                )
+            }
             lines += "done"
-            lines += "if [ -z \"\$ALL_TABLES\" ]; then"
-            lines += "  ALL_TABLES=\"\$(find_tables | tr '\\n' ' ' | sed 's/ *\$//')\""
-            lines += "  TABLE=\"\$(echo \"\$ALL_TABLES\" | awk '{print \$1}')\""
+            lines += "if [ \"\$MATCHED_ANY\" -eq 0 ]; then"
+            lines += "  echo \"[ERROR] 所选网卡 (${selectedIfaces.joinToString(", ")}) 均未处于 UP 状态\" >&2"
+            lines += "  exit 1"
             lines += "fi"
-            lines += "CUR_V4=\"\$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}' | tr '\\n' ' ')\""
-            lines += "echo \"[OK] 内核 IPv4 地址: \${CUR_V4:-未获取到}\""
-            lines += ""
-        }
-
-        // Step 2: IPv4 gateway (ensure subnet & host route exist in target table + onlink fallback)
-        if (v4Gw.isNotEmpty()) {
-            lines += "# 2. 配置 IPv4 默认网关（先补全直连子网/主机路由并支持 onlink，避免 Network is unreachable）"
-            val subnetCidr = if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
-                IpValidator.ipv4NetworkCidr(profile.ipv4Address, profile.ipv4Prefix)
-            } else null
-            val staticIp = if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
-                profile.ipv4Address.trim()
-            } else null
-
-            if (subnetCidr != null && staticIp != null) {
-                lines += "ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link 2>/dev/null || true"
+            if (allDns.isNotEmpty()) {
+                lines += "if [ \"\$NEED_NAT_DNS\" -ne 0 ]; then"
+                appendNatDnsLines(
+                    lines = lines,
+                    indent = "  ",
+                    profileV4Dns = profileV4Dns,
+                    profileV6Dns = profileV6Dns,
+                    v4Dns = v4Dns,
+                )
+                lines += "fi"
+                lines += "PDNS_MODE=\"\$(settings get global private_dns_mode 2>/dev/null || echo off)\""
+                lines += "if [ \"\$PDNS_MODE\" = \"hostname\" ]; then"
+                lines += "  echo \"[WARN] 系统已开启私人 DNS (DoT: hostname)，会绕过 53 端口 DNS 重定向\""
+                lines += "fi"
+                lines += "echo \"[NOTE] 本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），Android 系统设置界面仍可能显示原静态/DHCP 记录\""
+                lines += "echo \"[DONE] 多网卡网络参数切换完成\""
+            } else {
+                lines += "echo \"[NOTE] 本工具直接修改 Linux 内核路由表（流量实时生效），Android 系统设置界面仍可能显示原静态/DHCP 记录\""
+                lines += "echo \"[DONE] 多网卡路由配置切换完成\""
             }
-            lines += "ip -4 route replace '$v4Gw/32' dev \$IFACE scope link 2>/dev/null || true"
-            lines += "ip -4 route replace default via '$v4Gw' dev \$IFACE 2>/dev/null || ip -4 route replace default via '$v4Gw' dev \$IFACE onlink 2>/dev/null || true"
-
-            lines += "for TBL in \$ALL_TABLES; do"
-            lines += "  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
-            if (subnetCidr != null && staticIp != null) {
-                lines += "  ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' table \"\$TBL\" 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
-            }
-            lines += "  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
-            lines += "  TARGET_TBL=\"\$TBL\""
-            lines += "  if ! ip -4 route replace default via '$v4Gw' dev \$IFACE table \"\$TBL\" 2>/dev/null; then"
-            lines += "    if ! ip -4 route replace default via '$v4Gw' dev \$IFACE onlink table \"\$TBL\" 2>/dev/null; then"
-            lines += "      if [ \"\$TBL\" != \"\$IFACE\" ] && ip -4 route replace default via '$v4Gw' dev \$IFACE onlink table \"\$IFACE\" 2>/dev/null; then"
-            lines += "        ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$IFACE\" 2>/dev/null || true"
-            lines += "        TARGET_TBL=\"\$IFACE\""
-            lines += "      else"
-            lines += "        echo \"[WARN] 无法写入 IPv4 策略路由表 \$TBL（请确认 /system/bin/ip 可用）\""
-            lines += "        TARGET_TBL=\"\""
-            lines += "      fi"
-            lines += "    fi"
-            lines += "  fi"
-            lines += "  if [ -n \"\$TARGET_TBL\" ]; then"
-            lines += "    # 清理该策略路由表中残留的其他默认网关（防止不同 metric 的旧主路由抢占 APP fwmark 流量）"
-            lines += "    for OLD_GW in \$(ip -4 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"via\") print \$(i+1)}'); do"
-            lines += "      if [ \"\$OLD_GW\" != '$v4Gw' ]; then"
-            lines += "        ip -4 route del default via \"\$OLD_GW\" dev \$IFACE table \"\$TARGET_TBL\" 2>/dev/null || true"
-            lines += "      fi"
-            lines += "    done"
-            lines += "    CUR_TBL_GW4=\"\$(ip -4 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | tr '\\n' '; ')\""
-            lines += "    echo \"[OK] 策略路由表 \$TARGET_TBL (APP/fwmark): \${CUR_TBL_GW4:-未获取到}\""
-            lines += "  fi"
-            lines += "done"
-            lines += "CUR_MAIN_GW4=\"\$(ip -4 route show table main dev \$IFACE default 2>/dev/null | head -n1)\""
-            lines += "echo \"[OK] 主路由表 main (终端/无标记): \${CUR_MAIN_GW4:-未获取到}\""
-            lines += ""
+            return Result.success(lines.joinToString("\n"))
         }
 
-        // Step 3: IPv6 gateway
-        if (v6Gw.isNotEmpty()) {
-            lines += "# 3. 配置 IPv6 默认网关（支持 fe80:: 链路本地与全球单播，兼容 onlink）"
-            lines += "ip -6 route replace '$v6Gw/128' dev \$IFACE 2>/dev/null || true"
-            lines += "ip -6 route replace default via '$v6Gw' dev \$IFACE 2>/dev/null || ip -6 route replace default via '$v6Gw' dev \$IFACE onlink 2>/dev/null || true"
-            lines += "for TBL in \$ALL_TABLES; do"
-            lines += "  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
-            lines += "  ip -6 route replace '$v6Gw/128' dev \$IFACE table \"\$TBL\" 2>/dev/null || true"
-            lines += "  TARGET_TBL=\"\$TBL\""
-            lines += "  if ! ip -6 route replace default via '$v6Gw' dev \$IFACE table \"\$TBL\" 2>/dev/null; then"
-            lines += "    if ! ip -6 route replace default via '$v6Gw' dev \$IFACE onlink table \"\$TBL\" 2>/dev/null; then"
-            lines += "      if [ \"\$TBL\" != \"\$IFACE\" ] && ip -6 route replace default via '$v6Gw' dev \$IFACE onlink table \"\$IFACE\" 2>/dev/null; then"
-            lines += "        ip -6 route replace '$v6Gw/128' dev \$IFACE table \"\$IFACE\" 2>/dev/null || true"
-            lines += "        TARGET_TBL=\"\$IFACE\""
-            lines += "      else"
-            lines += "        echo \"[WARN] 无法写入 IPv6 策略路由表 \$TBL\""
-            lines += "        TARGET_TBL=\"\""
-            lines += "      fi"
-            lines += "    fi"
-            lines += "  fi"
-            lines += "  if [ -n \"\$TARGET_TBL\" ]; then"
-            lines += "    for OLD_GW6 in \$(ip -6 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"via\") print \$(i+1)}'); do"
-            lines += "      if [ \"\$OLD_GW6\" != '$v6Gw' ]; then"
-            lines += "        ip -6 route del default via \"\$OLD_GW6\" dev \$IFACE table \"\$TARGET_TBL\" 2>/dev/null || true"
-            lines += "      fi"
-            lines += "    done"
-            lines += "    CUR_TBL_GW6=\"\$(ip -6 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | tr '\\n' '; ')\""
-            lines += "    echo \"[OK] IPv6 策略路由表 \$TARGET_TBL: \${CUR_TBL_GW6:-未获取到}\""
-            lines += "  fi"
-            lines += "done"
-            lines += "CUR_MAIN_GW6=\"\$(ip -6 route show table main dev \$IFACE default 2>/dev/null | head -n1)\""
-            lines += "echo \"[OK] IPv6 主路由表 main: \${CUR_MAIN_GW6:-未获取到}\""
-            lines += ""
+        if (isDynamicAuto) {
+            lines += "# 共用配置模式：动态探测当前活跃的局域网网卡（兼容任意网卡名）"
+            lines.addAll(buildDetectActiveLanIfaceHelper())
+            lines += "IFACE=\"\$(detect_active_lan_iface)\""
+            lines += "if [ -z \"\$IFACE\" ]; then"
+            lines += "  echo \"[ERROR] 未检测到活跃的局域网网卡（WLAN / 以太网 / USB）\" >&2"
+            lines += "  exit 1"
+            lines += "fi"
+            lines += "echo \"[INFO] 自动匹配活跃网卡: \$IFACE\""
+        } else {
+            lines += "IFACE='$singleIface'"
         }
-
-        // Step 4: DNS override (try ndc resolver first for Android 7-9, then iptables/ip6tables NAT redirect for Android 10-16+)
+        lines += ""
+        lines += "# 确保网卡处于 UP 状态"
+        lines += "ip link set dev \$IFACE up 2>/dev/null || true"
+        lines += ""
+        appendInterfaceConfigLines(
+            lines = lines,
+            indent = "",
+            profile = profile,
+            v4Gw = v4Gw,
+            v6Gw = v6Gw,
+        )
         if (allDns.isNotEmpty()) {
-            val dnsArgs = allDns.joinToString(" ") { "'$it'" }
-            lines += "# 4. 更新 DNS（优先尝试 ndc resolver；Android 10+ 移除该命令后自动改用 NAT 53 端口重定向）"
-            if (profileV4Dns.isEmpty() && v4Dns.isNotEmpty()) {
-                lines += "echo \"[INFO] 未指定 IPv4 DNS，保留现有 IPv4 DNS: ${v4Dns.joinToString(", ")}\""
-            }
-            if (profileV6Dns.isEmpty() && v6Dns.isNotEmpty()) {
-                lines += "echo \"[INFO] 未指定 IPv6 DNS，保留现有 IPv6 DNS: ${v6Dns.joinToString(", ")}\""
-            }
-            lines += "NETID=\"${sanitizedNetId?.toString() ?: ""}\""
-            lines += "if [ -z \"\$NETID\" ]; then"
-            lines += "  NETID=\"\$(dumpsys connectivity 2>/dev/null | awk -v iface=\"\$IFACE\" '"
-            lines += "    /network\\{[0-9]+\\}/ { match(\$0, /network\\{[0-9]+\\}/); cur=substr(\$0, RSTART+8, RLENGTH-9) }"
-            lines += "    /netId=[0-9]+/ { match(\$0, /netId=[0-9]+/); cur=substr(\$0, RSTART+6, RLENGTH-6) }"
-            lines += "    /NetId: [0-9]+/ { match(\$0, /NetId: [0-9]+/); cur=substr(\$0, RSTART+7, RLENGTH-7) }"
-            lines += "    \$0 ~ (\"InterfaceName: \" iface \"([ ,}]|\$)\") && cur != \"\" { print cur; exit }"
-            lines += "  ')\""
-            lines += "fi"
-            lines += "DNS_DONE=0"
-            lines += "if [ -n \"\$NETID\" ] && command -v ndc >/dev/null 2>&1; then"
-            lines += "  if NDC_OUT=\"\$(ndc resolver setnetdns \"\$NETID\" \"\" $dnsArgs 2>&1)\"; then"
-            lines += "    case \"\$NDC_OUT\" in"
-            lines += "      400*|500*)"
-            lines += "        echo \"[INFO] 系统 ndc 不支持 resolver setnetdns (\$NDC_OUT)，切换至内核 NAT DNS 重定向\""
-            lines += "        ;;"
-            lines += "      *)"
-            lines += "        ndc resolver flushnet \"\$NETID\" >/dev/null 2>&1 || true"
-            lines += "        # 清理此前遗留的 NAT 重定向避免覆盖 ndc 设置"
-            lines += "        iptables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
-            lines += "        ip6tables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
-            lines += "        echo \"[OK] ndc DNS 已更新 (netId=\$NETID): ${allDns.joinToString(", ")}\""
-            lines += "        DNS_DONE=1"
-            lines += "        ;;"
-            lines += "    esac"
-            lines += "  else"
-            lines += "    echo \"[INFO] ndc 调用失败，切换至内核 NAT DNS 重定向\""
-            lines += "  fi"
-            lines += "fi"
-            lines += ""
+            appendNdcDnsLines(
+                lines = lines,
+                indent = "",
+                allDns = allDns,
+                sanitizedNetId = sanitizedNetId,
+                profileV4Dns = profileV4Dns,
+                profileV6Dns = profileV6Dns,
+                v4Dns = v4Dns,
+                v6Dns = v6Dns,
+                setNeedNatFlag = false,
+            )
             lines += "if [ \"\$DNS_DONE\" -eq 0 ]; then"
-            lines += "  # 使用独立链 $NAT_CHAIN_NAME 将本机 DNS 查询 (UDP/TCP 53) 重定向到目标 DNS，恢复 DHCP 时自动卸载"
-            lines += "  DNS_ERR=0"
-            if (profileV4Dns.isNotEmpty() || v4Dns.isNotEmpty()) {
-                val primaryV4Dns = (profileV4Dns.ifEmpty { v4Dns }).first()
-                lines += "  if command -v iptables >/dev/null 2>&1; then"
-                lines += "    iptables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
-                lines += "    iptables -t nat -F $NAT_CHAIN_NAME"
-                lines += "    iptables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || iptables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
-                lines += "    iptables -t nat -A $NAT_CHAIN_NAME -d '$primaryV4Dns' -j RETURN"
-                lines += "    iptables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
-                lines += "    iptables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
-                lines += "    echo \"[OK] IPv4 DNS NAT 重定向已启用 -> $primaryV4Dns:53\""
-                lines += "  else"
-                lines += "    echo \"[WARN] 缺少 iptables 命令，无法启用 IPv4 DNS 重定向\""
-                lines += "    DNS_ERR=1"
-                lines += "  fi"
-            }
-            if (profileV6Dns.isNotEmpty()) {
-                val primaryV6Dns = IpValidator.stripZoneId(profileV6Dns.first())
-                lines += "  if command -v ip6tables >/dev/null 2>&1 && ip6tables -t nat -L OUTPUT >/dev/null 2>&1; then"
-                lines += "    ip6tables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
-                lines += "    ip6tables -t nat -F $NAT_CHAIN_NAME"
-                lines += "    ip6tables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || ip6tables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
-                lines += "    ip6tables -t nat -A $NAT_CHAIN_NAME -d '$primaryV6Dns' -j RETURN"
-                lines += "    ip6tables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
-                lines += "    ip6tables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
-                lines += "    echo \"[OK] IPv6 DNS NAT 重定向已启用 -> [$primaryV6Dns]:53\""
-                lines += "  else"
-                lines += "    echo \"[WARN] 当前内核不支持 ip6tables nat 表，无法重定向 IPv6 DNS；请优先使用 IPv4 DNS 或在系统设置中修改\""
-                lines += "    DNS_ERR=1"
-                lines += "  fi"
-            }
-            lines += "  if [ \"\$DNS_ERR\" -ne 0 ]; then"
-            lines += "    echo \"[WARN] 部分 DNS 规则未能写入，详见上方提示\""
-            lines += "  fi"
+            appendNatDnsLines(
+                lines = lines,
+                indent = "  ",
+                profileV4Dns = profileV4Dns,
+                profileV6Dns = profileV6Dns,
+                v4Dns = v4Dns,
+            )
             lines += "fi"
             lines += ""
             lines += "PDNS_MODE=\"\$(settings get global private_dns_mode 2>/dev/null || echo off)\""
@@ -353,8 +258,224 @@ object GatewayCommandBuilder {
             lines += "echo \"[NOTE] 本工具直接修改 Linux 内核路由表（流量实时生效），Android 系统设置界面仍可能显示原静态/DHCP 记录\""
             lines += "echo \"[DONE] 路由配置切换完成\""
         }
-
         return Result.success(lines.joinToString("\n"))
+    }
+
+    private fun appendInterfaceConfigLines(
+        lines: MutableList<String>,
+        indent: String,
+        profile: GatewayProfile,
+        v4Gw: String,
+        v6Gw: String,
+    ) {
+        lines += "${indent}ALL_TABLES=\"\$(find_tables | tr '\\n' ' ' | sed 's/ *\$//')\""
+        lines += "${indent}TABLE=\"\$(echo \"\$ALL_TABLES\" | awk '{print \$1}')\""
+        lines += "${indent}echo \"[INFO] iface=\$IFACE tables=\${ALL_TABLES:-main} ip_bin=\$( [ -x /system/bin/ip ] && echo /system/bin/ip || command -v ip || echo missing )\""
+        lines += ""
+
+        // Step 1: Non-destructive IPv4 address switch
+        if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
+            val ip = profile.ipv4Address.trim()
+            val prefix = profile.ipv4Prefix
+            val newCidr = "$ip/$prefix"
+            lines += "${indent}# 1. 无缝切换静态 IPv4 地址（先添加后清理旧地址，防止 netd 销毁策略路由表）"
+            lines += "${indent}ip -4 addr replace '$newCidr' brd + dev \$IFACE 2>/dev/null || ip -4 addr add '$newCidr' brd + dev \$IFACE 2>/dev/null || true"
+            lines += "${indent}for OLD_ADDR in \$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}'); do"
+            lines += "${indent}  if [ \"\$OLD_ADDR\" != '$newCidr' ]; then"
+            lines += "${indent}    ip -4 addr del \"\$OLD_ADDR\" dev \$IFACE 2>/dev/null || true"
+            lines += "${indent}  fi"
+            lines += "${indent}done"
+            lines += "${indent}if [ -z \"\$ALL_TABLES\" ]; then"
+            lines += "${indent}  ALL_TABLES=\"\$(find_tables | tr '\\n' ' ' | sed 's/ *\$//')\""
+            lines += "${indent}  TABLE=\"\$(echo \"\$ALL_TABLES\" | awk '{print \$1}')\""
+            lines += "${indent}fi"
+            lines += "${indent}CUR_V4=\"\$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}' | tr '\\n' ' ')\""
+            lines += "${indent}echo \"[OK] 内核 IPv4 地址: \${CUR_V4:-未获取到}\""
+            lines += ""
+        }
+
+        // Step 2: IPv4 gateway (ensure subnet & host route exist in target table + onlink fallback)
+        if (v4Gw.isNotEmpty()) {
+            lines += "${indent}# 2. 配置 IPv4 默认网关（先补全直连子网/主机路由并支持 onlink，避免 Network is unreachable）"
+            val subnetCidr = if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
+                IpValidator.ipv4NetworkCidr(profile.ipv4Address, profile.ipv4Prefix)
+            } else null
+            val staticIp = if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
+                profile.ipv4Address.trim()
+            } else null
+
+            if (subnetCidr != null && staticIp != null) {
+                lines += "${indent}ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link 2>/dev/null || true"
+            }
+            lines += "${indent}ip -4 route replace '$v4Gw/32' dev \$IFACE scope link 2>/dev/null || true"
+            lines += "${indent}ip -4 route replace default via '$v4Gw' dev \$IFACE 2>/dev/null || ip -4 route replace default via '$v4Gw' dev \$IFACE onlink 2>/dev/null || true"
+
+            lines += "${indent}for TBL in \$ALL_TABLES; do"
+            lines += "${indent}  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
+            if (subnetCidr != null && staticIp != null) {
+                lines += "${indent}  ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' table \"\$TBL\" 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
+            }
+            lines += "${indent}  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
+            lines += "${indent}  TARGET_TBL=\"\$TBL\""
+            lines += "${indent}  if ! ip -4 route replace default via '$v4Gw' dev \$IFACE table \"\$TBL\" 2>/dev/null; then"
+            lines += "${indent}    if ! ip -4 route replace default via '$v4Gw' dev \$IFACE onlink table \"\$TBL\" 2>/dev/null; then"
+            lines += "${indent}      if [ \"\$TBL\" != \"\$IFACE\" ] && ip -4 route replace default via '$v4Gw' dev \$IFACE onlink table \"\$IFACE\" 2>/dev/null; then"
+            lines += "${indent}        ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$IFACE\" 2>/dev/null || true"
+            lines += "${indent}        TARGET_TBL=\"\$IFACE\""
+            lines += "${indent}      else"
+            lines += "${indent}        echo \"[WARN] 无法写入 IPv4 策略路由表 \$TBL（请确认 /system/bin/ip 可用）\""
+            lines += "${indent}        TARGET_TBL=\"\""
+            lines += "${indent}      fi"
+            lines += "${indent}    fi"
+            lines += "${indent}  fi"
+            lines += "${indent}  if [ -n \"\$TARGET_TBL\" ]; then"
+            lines += "${indent}    # 清理该策略路由表中残留的其他默认网关（防止不同 metric 的旧主路由抢占 APP fwmark 流量）"
+            lines += "${indent}    for OLD_GW in \$(ip -4 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"via\") print \$(i+1)}'); do"
+            lines += "${indent}      if [ \"\$OLD_GW\" != '$v4Gw' ]; then"
+            lines += "${indent}        ip -4 route del default via \"\$OLD_GW\" dev \$IFACE table \"\$TARGET_TBL\" 2>/dev/null || true"
+            lines += "${indent}      fi"
+            lines += "${indent}    done"
+            lines += "${indent}    CUR_TBL_GW4=\"\$(ip -4 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | tr '\\n' '; ')\""
+            lines += "${indent}    echo \"[OK] 策略路由表 \$TARGET_TBL (APP/fwmark): \${CUR_TBL_GW4:-未获取到}\""
+            lines += "${indent}  fi"
+            lines += "${indent}done"
+            lines += "${indent}CUR_MAIN_GW4=\"\$(ip -4 route show table main dev \$IFACE default 2>/dev/null | head -n1)\""
+            lines += "${indent}echo \"[OK] 主路由表 main (终端/无标记): \${CUR_MAIN_GW4:-未获取到}\""
+            lines += ""
+        }
+
+        // Step 3: IPv6 gateway
+        if (v6Gw.isNotEmpty()) {
+            lines += "${indent}# 3. 配置 IPv6 默认网关（支持 fe80:: 链路本地与全球单播，兼容 onlink）"
+            lines += "${indent}ip -6 route replace '$v6Gw/128' dev \$IFACE 2>/dev/null || true"
+            lines += "${indent}ip -6 route replace default via '$v6Gw' dev \$IFACE 2>/dev/null || ip -6 route replace default via '$v6Gw' dev \$IFACE onlink 2>/dev/null || true"
+            lines += "${indent}for TBL in \$ALL_TABLES; do"
+            lines += "${indent}  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
+            lines += "${indent}  ip -6 route replace '$v6Gw/128' dev \$IFACE table \"\$TBL\" 2>/dev/null || true"
+            lines += "${indent}  TARGET_TBL=\"\$TBL\""
+            lines += "${indent}  if ! ip -6 route replace default via '$v6Gw' dev \$IFACE table \"\$TBL\" 2>/dev/null; then"
+            lines += "${indent}    if ! ip -6 route replace default via '$v6Gw' dev \$IFACE onlink table \"\$TBL\" 2>/dev/null; then"
+            lines += "${indent}      if [ \"\$TBL\" != \"\$IFACE\" ] && ip -6 route replace default via '$v6Gw' dev \$IFACE onlink table \"\$IFACE\" 2>/dev/null; then"
+            lines += "${indent}        ip -6 route replace '$v6Gw/128' dev \$IFACE table \"\$IFACE\" 2>/dev/null || true"
+            lines += "${indent}        TARGET_TBL=\"\$IFACE\""
+            lines += "${indent}      else"
+            lines += "${indent}        echo \"[WARN] 无法写入 IPv6 策略路由表 \$TBL\""
+            lines += "${indent}        TARGET_TBL=\"\""
+            lines += "${indent}      fi"
+            lines += "${indent}    fi"
+            lines += "${indent}  fi"
+            lines += "${indent}  if [ -n \"\$TARGET_TBL\" ]; then"
+            lines += "${indent}    for OLD_GW6 in \$(ip -6 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"via\") print \$(i+1)}'); do"
+            lines += "${indent}      if [ \"\$OLD_GW6\" != '$v6Gw' ]; then"
+            lines += "${indent}        ip -6 route del default via \"\$OLD_GW6\" dev \$IFACE table \"\$TARGET_TBL\" 2>/dev/null || true"
+            lines += "${indent}      fi"
+            lines += "${indent}    done"
+            lines += "${indent}    CUR_TBL_GW6=\"\$(ip -6 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | tr '\\n' '; ')\""
+            lines += "${indent}    echo \"[OK] IPv6 策略路由表 \$TARGET_TBL: \${CUR_TBL_GW6:-未获取到}\""
+            lines += "${indent}  fi"
+            lines += "${indent}done"
+            lines += "${indent}CUR_MAIN_GW6=\"\$(ip -6 route show table main dev \$IFACE default 2>/dev/null | head -n1)\""
+            lines += "${indent}echo \"[OK] IPv6 主路由表 main: \${CUR_MAIN_GW6:-未获取到}\""
+            lines += ""
+        }
+    }
+
+    private fun appendNdcDnsLines(
+        lines: MutableList<String>,
+        indent: String,
+        allDns: List<String>,
+        sanitizedNetId: Int?,
+        profileV4Dns: List<String>,
+        profileV6Dns: List<String>,
+        v4Dns: List<String>,
+        v6Dns: List<String>,
+        setNeedNatFlag: Boolean,
+    ) {
+        val dnsArgs = allDns.joinToString(" ") { "'$it'" }
+        lines += "${indent}# 4. 更新 DNS（优先尝试 ndc resolver；Android 10+ 移除该命令后自动改用 NAT 53 端口重定向）"
+        if (profileV4Dns.isEmpty() && v4Dns.isNotEmpty()) {
+            lines += "${indent}echo \"[INFO] 未指定 IPv4 DNS，保留现有 IPv4 DNS: ${v4Dns.joinToString(", ")}\""
+        }
+        if (profileV6Dns.isEmpty() && v6Dns.isNotEmpty()) {
+            lines += "${indent}echo \"[INFO] 未指定 IPv6 DNS，保留现有 IPv6 DNS: ${v6Dns.joinToString(", ")}\""
+        }
+        lines += "${indent}NETID=\"${sanitizedNetId?.toString() ?: ""}\""
+        lines += "${indent}if [ -z \"\$NETID\" ]; then"
+        lines += "${indent}  NETID=\"\$(dumpsys connectivity 2>/dev/null | awk -v iface=\"\$IFACE\" '"
+        lines += "${indent}    /network\\{[0-9]+\\}/ { match(\$0, /network\\{[0-9]+\\}/); cur=substr(\$0, RSTART+8, RLENGTH-9) }"
+        lines += "${indent}    /netId=[0-9]+/ { match(\$0, /netId=[0-9]+/); cur=substr(\$0, RSTART+6, RLENGTH-6) }"
+        lines += "${indent}    /NetId: [0-9]+/ { match(\$0, /NetId: [0-9]+/); cur=substr(\$0, RSTART+7, RLENGTH-7) }"
+        lines += "${indent}    \$0 ~ (\"InterfaceName: \" iface \"([ ,}]|\$)\") && cur != \"\" { print cur; exit }"
+        lines += "${indent}  ')\""
+        lines += "${indent}fi"
+        lines += "${indent}DNS_DONE=0"
+        lines += "${indent}if [ -n \"\$NETID\" ] && command -v ndc >/dev/null 2>&1; then"
+        lines += "${indent}  if NDC_OUT=\"\$(ndc resolver setnetdns \"\$NETID\" \"\" $dnsArgs 2>&1)\"; then"
+        lines += "${indent}    case \"\$NDC_OUT\" in"
+        lines += "${indent}      400*|500*)"
+        lines += "${indent}        echo \"[INFO] 系统 ndc 不支持 resolver setnetdns (\$NDC_OUT)，切换至内核 NAT DNS 重定向\""
+        lines += "${indent}        ;;"
+        lines += "${indent}      *)"
+        lines += "${indent}        ndc resolver flushnet \"\$NETID\" >/dev/null 2>&1 || true"
+        lines += "${indent}        # 清理此前遗留的 NAT 重定向避免覆盖 ndc 设置"
+        lines += "${indent}        iptables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
+        lines += "${indent}        ip6tables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
+        lines += "${indent}        echo \"[OK] ndc DNS 已更新 (netId=\$NETID): ${allDns.joinToString(", ")}\""
+        lines += "${indent}        DNS_DONE=1"
+        lines += "${indent}        ;;"
+        lines += "${indent}    esac"
+        lines += "${indent}  else"
+        lines += "${indent}    echo \"[INFO] ndc 调用失败，切换至内核 NAT DNS 重定向\""
+        lines += "${indent}  fi"
+        lines += "${indent}fi"
+        if (setNeedNatFlag) {
+            lines += "${indent}if [ \"\$DNS_DONE\" -eq 0 ]; then NEED_NAT_DNS=1; fi"
+        }
+        lines += ""
+    }
+
+    private fun appendNatDnsLines(
+        lines: MutableList<String>,
+        indent: String,
+        profileV4Dns: List<String>,
+        profileV6Dns: List<String>,
+        v4Dns: List<String>,
+    ) {
+        lines += "${indent}# 使用独立链 $NAT_CHAIN_NAME 将本机 DNS 查询 (UDP/TCP 53) 重定向到目标 DNS，恢复 DHCP 时自动卸载"
+        lines += "${indent}DNS_ERR=0"
+        if (profileV4Dns.isNotEmpty() || v4Dns.isNotEmpty()) {
+            val primaryV4Dns = (profileV4Dns.ifEmpty { v4Dns }).first()
+            lines += "${indent}if command -v iptables >/dev/null 2>&1; then"
+            lines += "${indent}  iptables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
+            lines += "${indent}  iptables -t nat -F $NAT_CHAIN_NAME"
+            lines += "${indent}  iptables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || iptables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
+            lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -d '$primaryV4Dns' -j RETURN"
+            lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
+            lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
+            lines += "${indent}  echo \"[OK] IPv4 DNS NAT 重定向已启用 -> $primaryV4Dns:53\""
+            lines += "${indent}else"
+            lines += "${indent}  echo \"[WARN] 缺少 iptables 命令，无法启用 IPv4 DNS 重定向\""
+            lines += "${indent}  DNS_ERR=1"
+            lines += "${indent}fi"
+        }
+        if (profileV6Dns.isNotEmpty()) {
+            val primaryV6Dns = IpValidator.stripZoneId(profileV6Dns.first())
+            lines += "${indent}if command -v ip6tables >/dev/null 2>&1 && ip6tables -t nat -L OUTPUT >/dev/null 2>&1; then"
+            lines += "${indent}  ip6tables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
+            lines += "${indent}  ip6tables -t nat -F $NAT_CHAIN_NAME"
+            lines += "${indent}  ip6tables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || ip6tables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
+            lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -d '$primaryV6Dns' -j RETURN"
+            lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
+            lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
+            lines += "${indent}  echo \"[OK] IPv6 DNS NAT 重定向已启用 -> [$primaryV6Dns]:53\""
+            lines += "${indent}else"
+            lines += "${indent}  echo \"[WARN] 当前内核不支持 ip6tables nat 表，无法重定向 IPv6 DNS；请优先使用 IPv4 DNS 或在系统设置中修改\""
+            lines += "${indent}  DNS_ERR=1"
+            lines += "${indent}fi"
+        }
+        lines += "${indent}if [ \"\$DNS_ERR\" -ne 0 ]; then"
+        lines += "${indent}  echo \"[WARN] 部分 DNS 规则未能写入，详见上方提示\""
+        lines += "${indent}fi"
     }
 
     fun buildRestoreDhcpScript(interfaceName: String): Result<String> {
@@ -477,28 +598,42 @@ object GatewayCommandBuilder {
         val safeDelay = delaySeconds.coerceIn(5, 120)
         val safeNameComment = profile.name.replace("\n", " ").replace("\r", " ")
         val safeNameSingleQuoted = safeNameComment.replace("'", "'\"'\"'")
+        val selectedIfaces = IpValidator.parseInterfaceList(profile.interfaceName)
         val isAuto = isAutoInterface(profile.interfaceName)
-        val iface = profile.interfaceName.trim()
+        val isMulti = !isAuto && selectedIfaces.size > 1
+        val iface = selectedIfaces.first()
         val applyBody = applyResult.getOrThrow()
             .lineSequence()
             .filterNot { it == "#!/system/bin/sh" }
             .joinToString("\n")
 
+        val ifaceComment = when {
+            isAuto -> "自动检测 ($AUTO_INTERFACE)"
+            isMulti -> selectedIfaces.joinToString(", ")
+            else -> iface
+        }
         val script = buildString {
             appendLine("#!/system/bin/sh")
             appendLine("# 由「网关切换」自动生成，供 Magisk / KernelSU / APatch service.d 开机执行")
-            appendLine("# 方案: $safeNameComment | 接口: ${if (isAuto) "自动检测 ($AUTO_INTERFACE)" else iface} | 延迟: ${safeDelay}s")
+            appendLine("# 方案: $safeNameComment | 接口: $ifaceComment | 延迟: ${safeDelay}s")
             appendLine("export PATH=\"/system/bin:/system/xbin:/vendor/bin:\$PATH\"")
             appendLine("if [ -x /system/bin/ip ]; then")
             appendLine("  ip() { /system/bin/ip \"\$@\"; }")
             appendLine("fi")
             appendLine("LOG_FILE='$SERVICE_D_LOG_PATH'")
             appendLine("BOOT_DELAY=$safeDelay")
-            if (isAuto) {
-                buildDetectActiveLanIfaceHelper().forEach { appendLine(it) }
-                appendLine("TARGET_IFACE=''")
-            } else {
-                appendLine("TARGET_IFACE='$iface'")
+            when {
+                isAuto -> {
+                    buildDetectActiveLanIfaceHelper().forEach { appendLine(it) }
+                    appendLine("TARGET_IFACE=''")
+                }
+                isMulti -> {
+                    appendLine("TARGET_IFACES='${selectedIfaces.joinToString(" ")}'")
+                    appendLine("TARGET_IFACE=''")
+                }
+                else -> {
+                    appendLine("TARGET_IFACE='$iface'")
+                }
             }
             appendLine("")
             appendLine("(")
@@ -511,29 +646,47 @@ object GatewayCommandBuilder {
             appendLine("  done")
             appendLine("  # 2. 按用户设置延迟等待网络栈稳定")
             appendLine("  sleep \"\$BOOT_DELAY\"")
-            if (isAuto) {
-                appendLine("  # 3. 动态探测并等待活跃局域网网卡出现并 UP（最多 40 秒，兼容任意网卡名）")
-                appendLine("  WAIT_IF=0")
-                appendLine("  while [ \"\$WAIT_IF\" -lt 40 ]; do")
-                appendLine("    CAND_IF=\"\$(detect_active_lan_iface)\"")
-                appendLine("    if [ -n \"\$CAND_IF\" ] && ip link show dev \"\$CAND_IF\" 2>/dev/null | grep -q 'UP'; then")
-                appendLine("      TARGET_IFACE=\"\$CAND_IF\"")
-                appendLine("      break")
-                appendLine("    fi")
-                appendLine("    sleep 2")
-                appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
-                appendLine("  done")
-                appendLine("  echo \"[INFO] 开机探测到的活跃网卡: \${TARGET_IFACE:-暂未就绪}\"")
-            } else {
-                appendLine("  # 3. 轮询等待目标网卡出现并 UP（最多 30 秒）")
-                appendLine("  WAIT_IF=0")
-                appendLine("  while [ \"\$WAIT_IF\" -lt 30 ]; do")
-                appendLine("    if ip link show dev \"\$TARGET_IFACE\" 2>/dev/null | grep -q 'UP'; then")
-                appendLine("      break")
-                appendLine("    fi")
-                appendLine("    sleep 2")
-                appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
-                appendLine("  done")
+            when {
+                isAuto -> {
+                    appendLine("  # 3. 动态探测并等待活跃局域网网卡出现并 UP（最多 40 秒，兼容任意网卡名）")
+                    appendLine("  WAIT_IF=0")
+                    appendLine("  while [ \"\$WAIT_IF\" -lt 40 ]; do")
+                    appendLine("    CAND_IF=\"\$(detect_active_lan_iface)\"")
+                    appendLine("    if [ -n \"\$CAND_IF\" ] && ip link show dev \"\$CAND_IF\" 2>/dev/null | grep -q 'UP'; then")
+                    appendLine("      TARGET_IFACE=\"\$CAND_IF\"")
+                    appendLine("      break")
+                    appendLine("    fi")
+                    appendLine("    sleep 2")
+                    appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
+                    appendLine("  done")
+                    appendLine("  echo \"[INFO] 开机探测到的活跃网卡: \${TARGET_IFACE:-暂未就绪}\"")
+                }
+                isMulti -> {
+                    appendLine("  # 3. 轮询等待任一勾选网卡出现并 UP（最多 40 秒）")
+                    appendLine("  WAIT_IF=0")
+                    appendLine("  while [ \"\$WAIT_IF\" -lt 40 ]; do")
+                    appendLine("    for CAND_IF in \$TARGET_IFACES; do")
+                    appendLine("      if ip link show dev \"\$CAND_IF\" 2>/dev/null | grep -q 'UP'; then")
+                    appendLine("        TARGET_IFACE=\"\$CAND_IF\"")
+                    appendLine("        break 2")
+                    appendLine("      fi")
+                    appendLine("    done")
+                    appendLine("    sleep 2")
+                    appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
+                    appendLine("  done")
+                    appendLine("  echo \"[INFO] 开机就绪的首个目标网卡: \${TARGET_IFACE:-暂未就绪}\"")
+                }
+                else -> {
+                    appendLine("  # 3. 轮询等待目标网卡出现并 UP（最多 30 秒）")
+                    appendLine("  WAIT_IF=0")
+                    appendLine("  while [ \"\$WAIT_IF\" -lt 30 ]; do")
+                    appendLine("    if ip link show dev \"\$TARGET_IFACE\" 2>/dev/null | grep -q 'UP'; then")
+                    appendLine("      break")
+                    appendLine("    fi")
+                    appendLine("    sleep 2")
+                    appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
+                    appendLine("  done")
+                }
             }
             appendLine("  # 4. 简要等待 Android netd 创建策略路由表（最多 10 秒）")
             appendLine("  WAIT_TBL=0")

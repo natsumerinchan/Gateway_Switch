@@ -15,6 +15,23 @@ object IpValidator {
         return INTERFACE_REGEX.matches(trimmed)
     }
 
+    /**
+     * Parses a single interface name or a comma-separated list of interface names.
+     * Intentionally does NOT split on ';' or whitespace so shell-injection payloads fail validation.
+     */
+    fun parseInterfaceList(raw: String): List<String> {
+        return raw.split(',', '，')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun validateInterfaceSelection(raw: String): Pair<List<String>, List<String>> {
+        val tokens = parseInterfaceList(raw)
+        val invalid = tokens.filterNot { isValidInterfaceName(it) }
+        return tokens to invalid
+    }
+
     fun isValidIpv4(ip: String): Boolean {
         val trimmed = ip.trim()
         val match = IPV4_REGEX.matchEntire(trimmed) ?: return false
@@ -202,8 +219,14 @@ object IpValidator {
         if (profile.name.isBlank()) {
             errors.add("请输入配置方案名称")
         }
-        if (!isValidInterfaceName(profile.interfaceName)) {
-            errors.add("网卡接口名称格式无效（例如 wlan0、eth0）")
+        val (ifaceTokens, invalidIfaces) = validateInterfaceSelection(profile.interfaceName)
+        when {
+            ifaceTokens.isEmpty() ->
+                errors.add("请选择至少一张网卡接口或选择自动模式")
+            ifaceTokens.size > 1 && ifaceTokens.any { it.equals(GatewayCommandBuilder.AUTO_INTERFACE, ignoreCase = true) } ->
+                errors.add("自动模式不能与其他网卡同时勾选")
+            invalidIfaces.isNotEmpty() ->
+                errors.add("网卡接口名称格式无效：${invalidIfaces.joinToString(", ")}")
         }
 
         if (!profile.keepCurrentIpv4) {

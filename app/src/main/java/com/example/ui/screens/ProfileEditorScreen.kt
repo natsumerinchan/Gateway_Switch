@@ -118,9 +118,16 @@ fun ProfileEditorScreen(
         )
     }
 
-    val interfaceChoices = remember(availableInterfaces) {
+    val selectedIfaces = IpValidator.parseInterfaceList(iface)
+    val isAutoMode = selectedIfaces.size == 1 &&
+        GatewayCommandBuilder.isAutoInterface(selectedIfaces.first())
+
+    val interfaceChoices = remember(availableInterfaces, initial.interfaceName) {
+        val initialManual = IpValidator.parseInterfaceList(initial.interfaceName)
+            .filterNot { GatewayCommandBuilder.isAutoInterface(it) }
         (listOf(GatewayCommandBuilder.AUTO_INTERFACE) +
             availableInterfaces.map { it.interfaceName } +
+            initialManual +
             listOf("wlan0", "eth0")).distinct()
     }
 
@@ -200,7 +207,7 @@ fun ProfileEditorScreen(
                 item {
                     OutlinedButton(
                         onClick = {
-                            if (!GatewayCommandBuilder.isAutoInterface(iface)) {
+                            if (!isAutoMode && selectedIfaces.size <= 1) {
                                 iface = currentSnapshot.interfaceName
                             }
                             if (currentSnapshot.ipv4Address.isNotBlank()) {
@@ -313,26 +320,59 @@ fun ProfileEditorScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             interfaceChoices.forEach { choice ->
-                                val isAuto = choice == GatewayCommandBuilder.AUTO_INTERFACE
-                                val isSelected = if (isAuto) {
-                                    GatewayCommandBuilder.isAutoInterface(iface)
+                                val isAutoChip = choice == GatewayCommandBuilder.AUTO_INTERFACE
+                                val isSelected = if (isAutoChip) {
+                                    isAutoMode
                                 } else {
-                                    iface == choice
+                                    !isAutoMode && selectedIfaces.contains(choice)
                                 }
                                 FilterChip(
                                     selected = isSelected,
-                                    onClick = { iface = choice },
+                                    onClick = {
+                                        if (isAutoChip) {
+                                            iface = GatewayCommandBuilder.AUTO_INTERFACE
+                                        } else {
+                                            val currentManual = if (isAutoMode) {
+                                                emptyList()
+                                            } else {
+                                                selectedIfaces.filterNot {
+                                                    GatewayCommandBuilder.isAutoInterface(it)
+                                                }
+                                            }
+                                            val next = if (currentManual.contains(choice)) {
+                                                if (currentManual.size > 1) {
+                                                    currentManual - choice
+                                                } else {
+                                                    currentManual
+                                                }
+                                            } else {
+                                                currentManual + choice
+                                            }
+                                            iface = next.joinToString(", ")
+                                        }
+                                    },
+                                    leadingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                                     label = {
-                                        if (isAuto) {
+                                        if (isAutoChip) {
                                             Text("自动 (共用网卡)")
                                         } else {
                                             Text(choice, style = MonoValueStyle)
                                         }
                                     },
-                                    modifier = if (isAuto) {
+                                    modifier = if (isAutoChip) {
                                         Modifier.testTag("editor_iface_auto_chip")
                                     } else {
-                                        Modifier
+                                        Modifier.testTag("editor_iface_chip_$choice")
                                     },
                                 )
                             }

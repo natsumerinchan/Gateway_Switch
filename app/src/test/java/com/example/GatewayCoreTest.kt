@@ -354,4 +354,55 @@ class GatewayCoreTest {
             assertFalse("Expected non-LAN interface rejected: $name", NetworkInspector.isRelevantLanInterface(name))
         }
     }
+
+    @Test
+    fun multiInterfaceSelectionAndScripts() {
+        // 1. Validation accepts comma-separated valid names and deduplicates
+        assertEquals(
+            listOf("wlan0", "eth0", "enx00e04c680123"),
+            IpValidator.parseInterfaceList("wlan0, eth0，enx00e04c680123, wlan0"),
+        )
+
+        // 2. Rejects mixing auto with manual interfaces
+        val mixed = GatewayProfile(
+            name = "Mixed",
+            interfaceName = "auto, wlan0",
+            keepCurrentIpv4 = true,
+            ipv4Gateway = "192.168.1.10",
+        )
+        assertTrue(IpValidator.validateProfile(mixed).any { it.contains("互斥") || it.contains("不能与其他网卡同时勾选") })
+        assertTrue(GatewayCommandBuilder.buildApplyScript(mixed).isFailure)
+
+        // 3. Rejects shell separators (never split on ';' or whitespace)
+        val injected = GatewayProfile(
+            name = "Bad",
+            interfaceName = "wlan0; id",
+            keepCurrentIpv4 = true,
+            ipv4Gateway = "192.168.1.10",
+        )
+        assertTrue(GatewayCommandBuilder.buildApplyScript(injected).isFailure)
+
+        // 4. Multi-interface apply script iterates over selected interfaces and shares NAT DNS
+        val multi = GatewayProfile(
+            name = "双网卡旁路由",
+            interfaceName = "wlan0, enx00e04c680123",
+            keepCurrentIpv4 = true,
+            ipv4Gateway = "192.168.1.10",
+            ipv4Dns = "192.168.1.10",
+        )
+        assertTrue(IpValidator.validateProfile(multi).isEmpty())
+        val applyScript = GatewayCommandBuilder.buildApplyScript(multi, knownNetId = 105).getOrThrow()
+        assertTrue(applyScript.contains("TARGET_IFACES='wlan0 enx00e04c680123'"))
+        assertTrue(applyScript.contains("for IFACE in \$TARGET_IFACES; do"))
+        assertTrue(applyScript.contains("NEED_NAT_DNS=1"))
+        assertTrue(applyScript.contains("if [ \"\$NEED_NAT_DNS\" -ne 0 ]; then"))
+        // Should NOT reuse single knownNetId across multiple interfaces
+        assertFalse(applyScript.contains("NETID=\"105\""))
+
+        // 5. Boot script waits for any checked interface to come UP
+        val bootScript = GatewayCommandBuilder.buildServiceDBootScript(multi, delaySeconds = 10).getOrThrow()
+        assertTrue(bootScript.contains("接口: wlan0, enx00e04c680123"))
+        assertTrue(bootScript.contains("TARGET_IFACES='wlan0 enx00e04c680123'"))
+        assertTrue(bootScript.contains("break 2"))
+    }
 }

@@ -7,6 +7,7 @@ import com.example.core.DiagnosticResult
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
+import com.example.core.IpValidator
 import com.example.core.NetworkInspector
 import com.example.core.PingResult
 import com.example.core.RootShell
@@ -288,10 +289,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun resolveTargetInterface(profile: GatewayProfile): String {
-        return if (GatewayCommandBuilder.isAutoInterface(profile.interfaceName)) {
-            uiState.value.activeSnapshot.interfaceName
+        if (GatewayCommandBuilder.isAutoInterface(profile.interfaceName)) {
+            return uiState.value.activeSnapshot.interfaceName
+        }
+        val selected = IpValidator.parseInterfaceList(profile.interfaceName)
+        if (selected.isEmpty()) return uiState.value.activeSnapshot.interfaceName
+        val currentActive = uiState.value.activeSnapshot.interfaceName
+        return if (selected.contains(currentActive)) {
+            currentActive
         } else {
-            profile.interfaceName.trim()
+            selected.firstOrNull { name ->
+                uiState.value.interfaces.any { it.interfaceName == name && it.isUp }
+            } ?: selected.first()
         }
     }
 
@@ -482,18 +491,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewProfileScript(profile: GatewayProfile) {
+        val selectedIfaces = IpValidator.parseInterfaceList(profile.interfaceName)
+        val isAuto = GatewayCommandBuilder.isAutoInterface(profile.interfaceName)
+        val isMulti = !isAuto && selectedIfaces.size > 1
         val targetIface = resolveTargetInterface(profile)
         val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
-        val isAuto = GatewayCommandBuilder.isAutoInterface(profile.interfaceName)
         val result = GatewayCommandBuilder.buildApplyScript(
             profile = profile,
-            knownNetId = snap?.netId,
+            knownNetId = if (isMulti) null else snap?.netId,
             existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
             existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
             overrideInterfaceName = null,
         )
         if (result.isSuccess) {
-            val suffix = if (isAuto) "（自动网卡）" else ""
+            val suffix = when {
+                isAuto -> "（自动网卡）"
+                isMulti -> "（多网卡 ${selectedIfaces.size}）"
+                else -> ""
+            }
             ephemeral.update {
                 it.copy(
                     scriptPreview = ScriptPreviewState(
@@ -541,14 +556,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyProfile(profile: GatewayProfile) {
+        val selectedIfaces = IpValidator.parseInterfaceList(profile.interfaceName)
+        val isAuto = GatewayCommandBuilder.isAutoInterface(profile.interfaceName)
+        val isMulti = !isAuto && selectedIfaces.size > 1
         val targetIface = resolveTargetInterface(profile)
         val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
         val scriptResult = GatewayCommandBuilder.buildApplyScript(
             profile = profile,
-            knownNetId = snap?.netId,
+            knownNetId = if (isMulti) null else snap?.netId,
             existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
             existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
-            overrideInterfaceName = targetIface,
+            overrideInterfaceName = if (isAuto) targetIface else null,
         )
         if (scriptResult.isFailure) {
             _toastMessage.tryEmit(scriptResult.exceptionOrNull()?.message ?: "配置校验未通过")
@@ -563,10 +581,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             ephemeral.update { it.copy(applyingProfileId = profile.id) }
-            val result = rootShell.execute(script, timeoutSeconds = 20)
+            val result = rootShell.execute(script, timeoutSeconds = 25)
             repository.recordExecutionLog(
                 profileName = profile.name,
-                interfaceName = targetIface,
+                interfaceName = if (isMulti) selectedIfaces.joinToString(", ") else targetIface,
                 result = result,
             )
             if (result.isSuccess) {
