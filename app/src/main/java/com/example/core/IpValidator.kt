@@ -128,6 +128,37 @@ object IpValidator {
         }
     }
 
+    /**
+     * Returns true when [ip] is an IPv6 Unique Local Address (`fc00::/7`, i.e., `fc00::`–`fdff::`).
+     */
+    fun isUlaIpv6(ip: String): Boolean {
+        val clean = unwrapIpv6Brackets(ip)
+        if (!isValidIpv6(clean)) return false
+        val addrPart = clean.substringBefore("%")
+        return try {
+            val parsed = parseNumericIp(addrPart)
+            if (parsed is Inet6Address) {
+                (parsed.address[0].toInt() and 0xFE) == 0xFC
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isLoopbackIpv6(ip: String): Boolean {
+        val clean = unwrapIpv6Brackets(ip)
+        if (!isValidIpv6(clean)) return false
+        val addrPart = clean.substringBefore("%")
+        return try {
+            val parsed = parseNumericIp(addrPart)
+            parsed is Inet6Address && parsed.isLoopbackAddress
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun prefixToSubnetMask(prefix: Int): String {
         if (prefix !in 0..32) return "255.255.255.0"
         val mask = if (prefix == 0) 0L else (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL

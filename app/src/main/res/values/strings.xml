@@ -23,6 +23,9 @@
     <string name="label_ipv6_gateway">IPv6 网关</string>
     <string name="label_ipv6_dns">IPv6 DNS</string>
     <string name="label_ipv6_address">IPv6 地址</string>
+    <string name="topology_label_device">本机</string>
+    <string name="topology_label_gateway">网关</string>
+    <string name="topology_label_dns">DNS</string>
     <string name="value_not_detected">未检测到</string>
     <string name="value_keep_current">保留当前 IP</string>
     <string name="action_save_current">保存为方案</string>

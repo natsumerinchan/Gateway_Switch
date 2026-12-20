@@ -27,6 +27,24 @@ data class GatewayProfile(
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
+enum class Ipv6AddressScope(val label: String) {
+    GLOBAL("公网地址"),
+    GLOBAL_TEMP("临时公网"),
+    ULA("局域网 ULA"),
+    LINK_LOCAL("链路本地"),
+    LOOPBACK("回环"),
+    OTHER("其他"),
+}
+
+data class Ipv6AddressInfo(
+    val address: String,
+    val prefixLength: Int = 64,
+    val scope: Ipv6AddressScope = Ipv6AddressScope.OTHER,
+    val isTemporary: Boolean = false,
+    val isDeprecated: Boolean = false,
+    val isTentative: Boolean = false,
+)
+
 data class InterfaceSnapshot(
     val interfaceName: String,
     val netId: Int? = null,
@@ -38,6 +56,7 @@ data class InterfaceSnapshot(
     val ipv4Gateway: String = "",
     val ipv4DnsServers: List<String> = emptyList(),
     val ipv6Addresses: List<String> = emptyList(),
+    val ipv6AddressDetails: List<Ipv6AddressInfo> = emptyList(),
     val ipv6Gateway: String = "",
     val ipv6DnsServers: List<String> = emptyList(),
     // Android ConnectivityService / System Settings values (LinkProperties)

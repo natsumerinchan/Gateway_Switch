@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -24,9 +30,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,13 +57,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.RootStatus
 import com.example.ui.theme.ConsoleBackground
@@ -131,70 +147,248 @@ fun RootStatusBadge(
 fun NetworkTopologyCanvas(
     isUp: Boolean,
     hasIpv6: Boolean,
+    interfaceLabel: String = "wlan0",
+    gatewayLabel: String = "未检测",
+    dnsLabel: String = "未检测",
+    isWired: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val outline = MaterialTheme.colorScheme.outline
+    val neutralAccent = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Canvas(
+    val deviceTitle = stringResource(R.string.topology_label_device)
+    val gatewayTitle = stringResource(R.string.topology_label_gateway)
+    val dnsTitle = stringResource(R.string.topology_label_dns)
+
+    val transition = rememberInfiniteTransition(label = "topology_flow")
+    val flowProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "packet_progress",
+    )
+
+    val activePrimary = if (isUp) primary else outline.copy(alpha = 0.55f)
+    val activeSecondary = if (isUp) secondary else outline.copy(alpha = 0.45f)
+    val badgeSize = 34.dp
+    val summary = "$deviceTitle $interfaceLabel → $gatewayTitle $gatewayLabel → $dnsTitle $dnsLabel"
+
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(32.dp),
+            .semantics(mergeDescendants = true) { contentDescription = summary },
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.background.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
-        val w = size.width
-        val h = size.height
-        val y = h / 2f
-        val startX = 16f
-        val midX = w * 0.5f
-        val endX = w - 16f
-        val activeColor = if (isUp) primary else outline.copy(alpha = 0.5f)
-        val v6Color = if (isUp && hasIpv6) secondary else outline.copy(alpha = 0.35f)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+        ) {
+            // Animated connector tracks aligned to the exact center of the 3 icon badges
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(badgeSize)
+                    .align(Alignment.TopCenter),
+            ) {
+                val w = size.width
+                val y = size.height / 2f
+                val badgeRadius = (badgeSize / 2f).toPx()
+                val gap = 4.dp.toPx()
+                val arrowLen = 6.dp.toPx()
+                val arrowHalfH = 3.8.dp.toPx()
 
-        // Base dashed line: Device -> Gateway -> DNS
-        drawLine(
-            color = outline.copy(alpha = 0.5f),
-            start = Offset(startX, y),
-            end = Offset(endX, y),
-            strokeWidth = 3f,
-            cap = StrokeCap.Round,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
-        )
+                val c0 = w / 6f
+                val c1 = w * 0.5f
+                val c2 = w * 5f / 6f
 
-        if (isUp) {
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(activeColor.copy(alpha = 0.35f), activeColor),
-                    startX = startX,
-                    endX = midX,
+                val seg1Start = c0 + badgeRadius + gap
+                val seg1End = c1 - badgeRadius - gap
+                val seg2Start = c1 + badgeRadius + gap
+                val seg2End = c2 - badgeRadius - gap
+
+                if (seg1End > seg1Start) {
+                    val lineEnd = (seg1End - arrowLen).coerceAtLeast(seg1Start)
+                    drawLine(
+                        color = outline.copy(alpha = 0.45f),
+                        start = Offset(seg1Start, y),
+                        end = Offset(lineEnd, y),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f),
+                    )
+                    if (isUp) {
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(activePrimary.copy(alpha = 0.35f), activePrimary),
+                                startX = seg1Start,
+                                endX = lineEnd,
+                            ),
+                            start = Offset(seg1Start, y),
+                            end = Offset(lineEnd, y),
+                            strokeWidth = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                    // Arrow pointing into Gateway node
+                    val arrow1 = Path().apply {
+                        moveTo(seg1End, y)
+                        lineTo(seg1End - arrowLen, y - arrowHalfH)
+                        lineTo(seg1End - arrowLen, y + arrowHalfH)
+                        close()
+                    }
+                    drawPath(path = arrow1, color = activePrimary.copy(alpha = if (isUp) 0.9f else 0.45f))
+
+                    if (isUp) {
+                        val px1 = seg1Start + (lineEnd - seg1Start) * flowProgress
+                        drawCircle(color = activePrimary.copy(alpha = 0.25f), radius = 6.5.dp.toPx(), center = Offset(px1, y))
+                        drawCircle(color = activePrimary, radius = 3.2.dp.toPx(), center = Offset(px1, y))
+                    }
+                }
+
+                if (seg2End > seg2Start) {
+                    val lineEnd = (seg2End - arrowLen).coerceAtLeast(seg2Start)
+                    drawLine(
+                        color = outline.copy(alpha = 0.45f),
+                        start = Offset(seg2Start, y),
+                        end = Offset(lineEnd, y),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f),
+                    )
+                    if (isUp) {
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    activePrimary.copy(alpha = 0.6f),
+                                    if (hasIpv6) activeSecondary else activeSecondary.copy(alpha = 0.85f),
+                                ),
+                                startX = seg2Start,
+                                endX = lineEnd,
+                            ),
+                            start = Offset(seg2Start, y),
+                            end = Offset(lineEnd, y),
+                            strokeWidth = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                    // Arrow pointing into DNS node
+                    val arrow2 = Path().apply {
+                        moveTo(seg2End, y)
+                        lineTo(seg2End - arrowLen, y - arrowHalfH)
+                        lineTo(seg2End - arrowLen, y + arrowHalfH)
+                        close()
+                    }
+                    drawPath(path = arrow2, color = activeSecondary.copy(alpha = if (isUp) 0.95f else 0.45f))
+
+                    if (isUp) {
+                        val p2 = (flowProgress + 0.5f) % 1f
+                        val px2 = seg2Start + (lineEnd - seg2Start) * p2
+                        drawCircle(color = activeSecondary.copy(alpha = 0.25f), radius = 6.5.dp.toPx(), center = Offset(px2, y))
+                        drawCircle(color = activeSecondary, radius = 3.2.dp.toPx(), center = Offset(px2, y))
+                    }
+                }
+            }
+
+            // Three distinctly styled and labeled nodes
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                TopologyNodeColumn(
+                    icon = if (isWired) Icons.Filled.Lan else Icons.Filled.Wifi,
+                    roleLabel = deviceTitle,
+                    valueLabel = interfaceLabel,
+                    accentColor = if (isUp) neutralAccent else outline,
+                    badgeContainer = if (isUp) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    badgeBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                    modifier = Modifier.weight(1f),
+                )
+                TopologyNodeColumn(
+                    icon = Icons.Filled.Router,
+                    roleLabel = gatewayTitle,
+                    valueLabel = gatewayLabel,
+                    accentColor = activePrimary,
+                    badgeContainer = activePrimary.copy(alpha = if (isUp) 0.16f else 0.08f),
+                    badgeBorder = activePrimary.copy(alpha = if (isUp) 0.55f else 0.3f),
+                    modifier = Modifier.weight(1f),
+                )
+                TopologyNodeColumn(
+                    icon = Icons.Filled.Dns,
+                    roleLabel = dnsTitle,
+                    valueLabel = dnsLabel,
+                    accentColor = activeSecondary,
+                    badgeContainer = activeSecondary.copy(alpha = if (isUp) 0.16f else 0.08f),
+                    badgeBorder = activeSecondary.copy(alpha = if (isUp) 0.55f else 0.3f),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopologyNodeColumn(
+    icon: ImageVector,
+    roleLabel: String,
+    valueLabel: String,
+    accentColor: Color,
+    badgeContainer: Color,
+    badgeBorder: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Surface(
+            modifier = Modifier.size(34.dp),
+            shape = CircleShape,
+            color = badgeContainer,
+            border = BorderStroke(1.2.dp, badgeBorder),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(accentColor.copy(alpha = 0.14f))
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        ) {
+            Text(
+                text = roleLabel,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp,
                 ),
-                start = Offset(startX, y),
-                end = Offset(midX, y),
-                strokeWidth = 4f,
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(activeColor, if (hasIpv6) v6Color else activeColor.copy(alpha = 0.4f)),
-                    startX = midX,
-                    endX = endX,
-                ),
-                start = Offset(midX, y),
-                end = Offset(endX, y),
-                strokeWidth = 4f,
-                cap = StrokeCap.Round,
+                color = accentColor,
+                maxLines = 1,
+                softWrap = false,
             )
         }
-
-        // Nodes: Device, Gateway, DNS
-        drawCircle(color = activeColor.copy(alpha = 0.22f), radius = 13f, center = Offset(startX, y))
-        drawCircle(color = activeColor, radius = 6.5f, center = Offset(startX, y))
-
-        drawCircle(color = activeColor.copy(alpha = 0.2f), radius = 15f, center = Offset(midX, y))
-        drawCircle(color = activeColor, radius = 7.5f, center = Offset(midX, y))
-
-        drawCircle(color = (if (hasIpv6) v6Color else activeColor).copy(alpha = 0.22f), radius = 13f, center = Offset(endX, y))
-        drawCircle(color = if (hasIpv6) v6Color else activeColor, radius = 6.5f, center = Offset(endX, y))
+        Text(
+            text = valueLabel,
+            style = MonoValueStyle.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

@@ -4,6 +4,7 @@ import com.example.core.DnsQueryClient
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.IpValidator
+import com.example.core.Ipv6AddressScope
 import com.example.core.NetworkInspector
 import com.example.core.TracerouteIpMode
 import org.junit.Assert.assertEquals
@@ -444,5 +445,51 @@ class GatewayCoreTest {
         ).getOrThrow()
         assertTrue(trScoped.contains("'fe80::1%wlan0'"))
         assertTrue(trScoped.contains("-I 'wlan0'"))
+    }
+
+    @Test
+    fun parseAndClassifyAllIpv6Addresses() {
+        assertTrue(IpValidator.isUlaIpv6("fd12:3456:789a::1"))
+        assertTrue(IpValidator.isUlaIpv6("fc00::1"))
+        assertFalse(IpValidator.isUlaIpv6("fe80::1"))
+        assertFalse(IpValidator.isUlaIpv6("240e:3b1::1"))
+
+        val sample = """
+            3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP qlen 3000
+                inet6 240e:3b1:5c53:b1e0:abcd:1234:5678:90ab/64 scope global temporary dynamic
+                   valid_lft 258123sec preferred_lft 85123sec
+                inet6 240e:3b1:5c53:b1e0:1111:2222:3333:4444/64 scope global dynamic mngtmpaddr noprefixroute
+                   valid_lft 259199sec preferred_lft 172799sec
+                inet6 fd12:3456:789a::42/64 scope global temporary deprecated dynamic
+                   valid_lft 123sec preferred_lft 0sec
+                inet6 fd12:3456:789a::10/64 scope global noprefixroute
+                   valid_lft forever preferred_lft forever
+                inet6 fe80::2b:d1ff:fecb:c08f/64 scope link
+                   valid_lft forever preferred_lft forever
+        """.trimIndent()
+
+        val parsed = NetworkInspector.parseIp6AddrShow(sample)
+        assertEquals(5, parsed.size)
+
+        // Order: GLOBAL -> GLOBAL_TEMP -> ULA (active before deprecated) -> LINK_LOCAL
+        assertEquals(Ipv6AddressScope.GLOBAL, parsed[0].scope)
+        assertEquals("240e:3b1:5c53:b1e0:1111:2222:3333:4444", parsed[0].address)
+        assertFalse(parsed[0].isTemporary) // mngtmpaddr must NOT be marked temporary
+
+        assertEquals(Ipv6AddressScope.GLOBAL_TEMP, parsed[1].scope)
+        assertTrue(parsed[1].isTemporary)
+        assertEquals(64, parsed[1].prefixLength)
+
+        assertEquals(Ipv6AddressScope.ULA, parsed[2].scope)
+        assertEquals("fd12:3456:789a::10", parsed[2].address)
+        assertFalse(parsed[2].isDeprecated)
+
+        assertEquals(Ipv6AddressScope.ULA, parsed[3].scope)
+        assertEquals("fd12:3456:789a::42", parsed[3].address)
+        assertTrue(parsed[3].isTemporary)
+        assertTrue(parsed[3].isDeprecated)
+
+        assertEquals(Ipv6AddressScope.LINK_LOCAL, parsed[4].scope)
+        assertEquals("fe80::2b:d1ff:fecb:c08f", parsed[4].address)
     }
 }

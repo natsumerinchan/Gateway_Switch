@@ -72,11 +72,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
+import com.example.core.Ipv6AddressInfo
+import com.example.core.Ipv6AddressScope
+import com.example.core.NetworkInspector
 import com.example.ui.MainUiState
 import com.example.ui.components.MetricCell
 import com.example.ui.components.NativeScrollContainer
@@ -86,6 +90,7 @@ import com.example.ui.components.SmallTagPill
 import com.example.ui.theme.MonoValueStyle
 import com.example.ui.theme.ProfileTagColors
 import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -251,7 +256,23 @@ private fun CurrentNetworkHeroCard(
 ) {
     val gradientStart = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
     val gradientEnd = MaterialTheme.colorScheme.surface
-    val hasIpv6 = active.ipv6Gateway.isNotBlank() || active.ipv6DnsServers.isNotEmpty()
+    val ipv6AddressList = remember(active.ipv6AddressDetails, active.ipv6Addresses) {
+        active.ipv6AddressDetails.ifEmpty {
+            active.ipv6Addresses.map { NetworkInspector.classifyIpv6Address(it) }
+        }
+    }
+    val hasIpv6 = active.ipv6Gateway.isNotBlank() ||
+        active.ipv6DnsServers.isNotEmpty() ||
+        ipv6AddressList.isNotEmpty()
+    val ifaceLower = active.interfaceName.lowercase()
+    val isWired = ifaceLower.startsWith("eth") ||
+        ifaceLower.startsWith("enp") ||
+        ifaceLower.startsWith("enx") ||
+        ifaceLower.startsWith("ens") ||
+        ifaceLower.startsWith("eno") ||
+        ifaceLower.startsWith("usb") ||
+        ifaceLower.startsWith("rndis") ||
+        ifaceLower.startsWith("lan")
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -286,15 +307,6 @@ private fun CurrentNetworkHeroCard(
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val ifaceLower = active.interfaceName.lowercase()
-                        val isWired = ifaceLower.startsWith("eth") ||
-                            ifaceLower.startsWith("enp") ||
-                            ifaceLower.startsWith("enx") ||
-                            ifaceLower.startsWith("ens") ||
-                            ifaceLower.startsWith("eno") ||
-                            ifaceLower.startsWith("usb") ||
-                            ifaceLower.startsWith("rndis") ||
-                            ifaceLower.startsWith("lan")
                         Icon(
                             imageVector = if (isWired) {
                                 Icons.Filled.Lan
@@ -373,30 +385,19 @@ private fun CurrentNetworkHeroCard(
                 }
             }
 
-            // Animated route topology strip
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                NetworkTopologyCanvas(isUp = active.isUp, hasIpv6 = hasIpv6)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = active.interfaceName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = active.ipv4Gateway.ifBlank { "默认网关" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = active.ipv4DnsServers.firstOrNull() ?: "DNS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
-                }
-            }
+            // Animated route topology diagram (clearly distinguishes Device / Gateway / DNS)
+            NetworkTopologyCanvas(
+                isUp = active.isUp,
+                hasIpv6 = hasIpv6,
+                interfaceLabel = active.interfaceName,
+                gatewayLabel = active.ipv4Gateway.ifBlank {
+                    active.ipv6Gateway.ifBlank { stringResource(R.string.value_not_detected) }
+                },
+                dnsLabel = active.ipv4DnsServers.firstOrNull()
+                    ?: active.ipv6DnsServers.firstOrNull()
+                    ?: stringResource(R.string.value_not_detected),
+                isWired = isWired,
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
@@ -474,11 +475,12 @@ private fun CurrentNetworkHeroCard(
                 }
             }
 
-            // IPv6 section (full-width rows avoid mid-address wrapping)
+            // IPv6 section: all addresses (global, temporary, ULA, link-local) + gateway/DNS
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Ipv6AddressesSection(addresses = ipv6AddressList)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     MetricCell(
                         label = stringResource(R.string.label_ipv6_gateway),
@@ -557,6 +559,103 @@ private fun CurrentNetworkHeroCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Ipv6AddressesSection(
+    addresses: List<Ipv6AddressInfo>,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.label_ipv6_address),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (addresses.isNotEmpty()) {
+                SmallTagPill(
+                    text = "${addresses.size}",
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+        }
+        if (addresses.isEmpty()) {
+            Text(
+                text = stringResource(R.string.value_not_detected),
+                style = MonoValueStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            )
+        } else {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.62f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("current_ipv6_addresses_list"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    addresses.forEachIndexed { index, info ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            )
+                        }
+                        val scopeColor = when (info.scope) {
+                            Ipv6AddressScope.GLOBAL -> MaterialTheme.colorScheme.primary
+                            Ipv6AddressScope.GLOBAL_TEMP -> MaterialTheme.colorScheme.tertiary
+                            Ipv6AddressScope.ULA -> MaterialTheme.colorScheme.secondary
+                            Ipv6AddressScope.LINK_LOCAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                            Ipv6AddressScope.LOOPBACK -> MaterialTheme.colorScheme.onSurfaceVariant
+                            Ipv6AddressScope.OTHER -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                SmallTagPill(text = info.scope.label, color = scopeColor)
+                                if (info.isTemporary && info.scope != Ipv6AddressScope.GLOBAL_TEMP) {
+                                    SmallTagPill(text = "临时", color = MaterialTheme.colorScheme.tertiary)
+                                }
+                                if (info.isDeprecated) {
+                                    SmallTagPill(text = "已废弃", color = StatusWarning)
+                                }
+                                if (info.isTentative) {
+                                    SmallTagPill(text = "待确认", color = StatusWarning)
+                                }
+                            }
+                            Text(
+                                text = "${info.address}/${info.prefixLength}",
+                                style = MonoValueStyle.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                color = if (info.isDeprecated) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         }

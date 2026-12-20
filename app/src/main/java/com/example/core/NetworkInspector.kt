@@ -59,9 +59,15 @@ class NetworkInspector(
                 val v4Link = lp.linkAddresses.firstOrNull { it.address is Inet4Address }
                 val v4Addr = v4Link?.address?.hostAddress.orEmpty()
                 val v4Prefix = v4Link?.prefixLength ?: 24
-                val v6Addrs = lp.linkAddresses
+                val v6Details = lp.linkAddresses
                     .filter { it.address is Inet6Address }
-                    .mapNotNull { it.address.hostAddress?.substringBefore("%") }
+                    .mapNotNull { la ->
+                        val addr = la.address.hostAddress?.substringBefore("%") ?: return@mapNotNull null
+                        classifyIpv6Address(addr, la.prefixLength)
+                    }
+                    .distinctBy { it.address.lowercase() }
+                    .sortedWith(IPV6_INFO_COMPARATOR)
+                val v6Addrs = v6Details.map { it.address }
 
                 val v4Gw = lp.routes
                     .firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
@@ -86,6 +92,7 @@ class NetworkInspector(
                     ipv4Gateway = v4Gw,
                     ipv4DnsServers = v4Dns,
                     ipv6Addresses = v6Addrs,
+                    ipv6AddressDetails = v6Details,
                     ipv6Gateway = v6Gw,
                     ipv6DnsServers = v6Dns,
                     systemIpv4Address = v4Addr,
@@ -108,9 +115,16 @@ class NetworkInspector(
 
                         val addrs = nif.interfaceAddresses.orEmpty()
                         val v4 = addrs.firstOrNull { it.address is Inet4Address }
-                        val v6s = addrs
+                        val v6Details = addrs
                             .filter { it.address is Inet6Address }
-                            .mapNotNull { it.address.hostAddress?.substringBefore("%") }
+                            .mapNotNull { ia ->
+                                val addr = ia.address.hostAddress?.substringBefore("%") ?: return@mapNotNull null
+                                val prefix = ia.networkPrefixLength.toInt().takeIf { it in 0..128 } ?: 64
+                                classifyIpv6Address(addr, prefix)
+                            }
+                            .distinctBy { it.address.lowercase() }
+                            .sortedWith(IPV6_INFO_COMPARATOR)
+                        val v6s = v6Details.map { it.address }
                         val v4Addr = v4?.address?.hostAddress.orEmpty()
                         val v4Prefix = v4?.networkPrefixLength?.toInt() ?: 24
 
@@ -127,6 +141,7 @@ class NetworkInspector(
                             ipv4Address = v4Addr,
                             ipv4Prefix = v4Prefix,
                             ipv6Addresses = v6s,
+                            ipv6AddressDetails = v6Details,
                             systemIpv4Address = v4Addr,
                             systemIpv4Prefix = v4Prefix,
                             macAddress = mac,
@@ -185,6 +200,8 @@ class NetworkInspector(
         var v6Gw = snapshot.ipv6Gateway
         var v4Dns = snapshot.ipv4DnsServers
         var v6Dns = snapshot.ipv6DnsServers
+        var v6Details = snapshot.ipv6AddressDetails
+        var v6Addrs = snapshot.ipv6Addresses
         val overrideNotes = mutableListOf<String>()
 
         val addrRes = rootShell.execute("ip -4 addr show dev '$iface' scope global", timeoutSeconds = 4)
@@ -197,6 +214,15 @@ class NetworkInspector(
                     v4Addr = parsedIp
                     v4Prefix = parsedPrefix
                 }
+            }
+        }
+
+        val v6AddrRes = rootShell.execute("ip -6 addr show dev '$iface' 2>/dev/null", timeoutSeconds = 4)
+        if (v6AddrRes.isSuccess && v6AddrRes.stdout.isNotBlank()) {
+            val parsedV6 = parseIp6AddrShow(v6AddrRes.stdout)
+            if (parsedV6.isNotEmpty()) {
+                v6Details = parsedV6
+                v6Addrs = parsedV6.map { it.address }
             }
         }
 
@@ -238,6 +264,8 @@ class NetworkInspector(
             ipv4Address = v4Addr,
             ipv4Prefix = v4Prefix,
             ipv4Gateway = v4Gw,
+            ipv6Addresses = v6Addrs,
+            ipv6AddressDetails = v6Details,
             ipv6Gateway = v6Gw,
             ipv4DnsServers = v4Dns,
             ipv6DnsServers = v6Dns,
@@ -354,6 +382,91 @@ class NetworkInspector(
             "wimax",
             "seth",
         )
+
+        private val IPV6_LINE_REGEX = Regex("""^\s*inet6\s+([0-9a-fA-F:]+)(?:/(\d{1,3}))?\s+(.*)$""")
+        private val TEMP_FLAG_REGEX = Regex("""\btemporary\b""", RegexOption.IGNORE_CASE)
+        private val DEPRECATED_FLAG_REGEX = Regex("""\bdeprecated\b""", RegexOption.IGNORE_CASE)
+        private val TENTATIVE_FLAG_REGEX = Regex("""\btentative\b""", RegexOption.IGNORE_CASE)
+
+        internal val IPV6_INFO_COMPARATOR: Comparator<Ipv6AddressInfo> =
+            compareBy<Ipv6AddressInfo> {
+                when (it.scope) {
+                    Ipv6AddressScope.GLOBAL -> 0
+                    Ipv6AddressScope.GLOBAL_TEMP -> 1
+                    Ipv6AddressScope.ULA -> 2
+                    Ipv6AddressScope.LINK_LOCAL -> 3
+                    Ipv6AddressScope.OTHER -> 4
+                    Ipv6AddressScope.LOOPBACK -> 5
+                }
+            }
+                .thenBy { it.isDeprecated }
+                .thenBy { it.address.lowercase() }
+
+        internal fun classifyIpv6Address(
+            rawAddress: String,
+            prefixLength: Int = 64,
+            isTemporary: Boolean = false,
+            isDeprecated: Boolean = false,
+            isTentative: Boolean = false,
+        ): Ipv6AddressInfo {
+            val clean = IpValidator.stripZoneId(rawAddress)
+            val safePrefix = prefixLength.takeIf { it in 0..128 } ?: 64
+            val scope = when {
+                IpValidator.isLoopbackIpv6(clean) -> Ipv6AddressScope.LOOPBACK
+                IpValidator.isLinkLocalIpv6(clean) -> Ipv6AddressScope.LINK_LOCAL
+                IpValidator.isUlaIpv6(clean) -> Ipv6AddressScope.ULA
+                IpValidator.isValidIpv6(clean) && isTemporary -> Ipv6AddressScope.GLOBAL_TEMP
+                IpValidator.isValidIpv6(clean) -> Ipv6AddressScope.GLOBAL
+                else -> Ipv6AddressScope.OTHER
+            }
+            return Ipv6AddressInfo(
+                address = clean,
+                prefixLength = safePrefix,
+                scope = scope,
+                isTemporary = isTemporary,
+                isDeprecated = isDeprecated,
+                isTentative = isTentative,
+            )
+        }
+
+        internal fun parseIp6AddrShow(output: String): List<Ipv6AddressInfo> {
+            val map = LinkedHashMap<String, Ipv6AddressInfo>()
+            for (line in output.lineSequence()) {
+                val match = IPV6_LINE_REGEX.find(line) ?: continue
+                val addr = match.groupValues[1].trim()
+                if (!IpValidator.isValidIpv6(addr)) continue
+                val prefix = match.groupValues[2].toIntOrNull()?.takeIf { it in 0..128 } ?: 64
+                val flags = match.groupValues[3]
+                // Match whole word `temporary` so `mngtmpaddr` (stable SLAAC template) is NOT marked temporary
+                val isTemp = TEMP_FLAG_REGEX.containsMatchIn(flags)
+                val isDeprecated = DEPRECATED_FLAG_REGEX.containsMatchIn(flags)
+                val isTentative = TENTATIVE_FLAG_REGEX.containsMatchIn(flags)
+                val info = classifyIpv6Address(
+                    rawAddress = addr,
+                    prefixLength = prefix,
+                    isTemporary = isTemp,
+                    isDeprecated = isDeprecated,
+                    isTentative = isTentative,
+                )
+                val key = info.address.lowercase()
+                val existing = map[key]
+                map[key] = if (existing == null) {
+                    info
+                } else {
+                    val mergedTemp = existing.isTemporary || info.isTemporary
+                    val mergedDep = existing.isDeprecated || info.isDeprecated
+                    val mergedTent = existing.isTentative || info.isTentative
+                    classifyIpv6Address(
+                        rawAddress = existing.address,
+                        prefixLength = existing.prefixLength,
+                        isTemporary = mergedTemp,
+                        isDeprecated = mergedDep,
+                        isTentative = mergedTent,
+                    )
+                }
+            }
+            return map.values.sortedWith(IPV6_INFO_COMPARATOR)
+        }
 
         internal fun isRelevantLanInterface(name: String): Boolean {
             val clean = name.trim()
