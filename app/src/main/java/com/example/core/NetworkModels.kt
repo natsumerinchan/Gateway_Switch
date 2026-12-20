@@ -69,6 +69,12 @@ data class PingResult(
     val latencyMs: Long? = null,
 )
 
+enum class TracerouteIpMode(val label: String) {
+    AUTO("自动"),
+    IPV4("IPv4"),
+    IPV6("IPv6"),
+}
+
 data class DiagnosticResult(
     val target: String,
     val methodLabel: String,

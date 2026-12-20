@@ -482,10 +482,11 @@ class NetworkInspector(
     suspend fun runTraceroute(
         target: String,
         maxHops: Int,
+        ipMode: TracerouteIpMode,
         hasRoot: Boolean,
     ): DiagnosticResult = withContext(Dispatchers.IO) {
         val cleanTarget = target.trim()
-        val scriptRes = GatewayCommandBuilder.buildTracerouteScript(cleanTarget, maxHops)
+        val scriptRes = GatewayCommandBuilder.buildTracerouteScript(cleanTarget, maxHops, ipMode)
         if (scriptRes.isFailure) {
             return@withContext DiagnosticResult(
                 target = cleanTarget,

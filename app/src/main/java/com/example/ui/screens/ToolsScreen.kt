@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.IpValidator
 import com.example.core.RootStatus
+import com.example.core.TracerouteIpMode
 import com.example.data.AppPreferences
 import com.example.ui.MainUiState
 import com.example.ui.components.RootStatusBadge
@@ -86,7 +87,7 @@ fun ToolsScreen(
     onPreviewDhcpScript: () -> Unit,
     onPingTest: (String) -> Unit,
     onRunNslookup: (String, String) -> Unit,
-    onRunTraceroute: (String, Int) -> Unit,
+    onRunTraceroute: (String, Int, TracerouteIpMode) -> Unit,
     onDumpRoutes: () -> Unit,
     onCopyText: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -97,6 +98,7 @@ fun ToolsScreen(
     var nsServer by remember { mutableStateOf("") }
     var traceTarget by remember { mutableStateOf("223.5.5.5") }
     var traceMaxHops by remember { mutableStateOf(15) }
+    var traceIpMode by remember { mutableStateOf(TracerouteIpMode.AUTO) }
     var cidrPrefix by remember { mutableStateOf("24") }
     var subnetMask by remember { mutableStateOf("255.255.255.0") }
 
@@ -595,7 +597,7 @@ fun ToolsScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf("223.5.5.5", "1.1.1.1", "www.baidu.com").forEach { t ->
+                    listOf("223.5.5.5", "1.1.1.1", "2400:3200::1", "www.baidu.com").forEach { t ->
                         AssistChip(
                             onClick = { traceTarget = t },
                             label = { Text(t) },
@@ -605,6 +607,38 @@ fun ToolsScreen(
                         AssistChip(
                             onClick = { traceTarget = active.ipv4Gateway },
                             label = { Text("当前 v4 网关") },
+                        )
+                    }
+                    if (active.ipv6Gateway.isNotBlank()) {
+                        AssistChip(
+                            onClick = { traceTarget = active.ipv6Gateway },
+                            label = { Text("当前 v6 网关") },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "协议模式",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TracerouteIpMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = traceIpMode == mode,
+                            enabled = !state.isRunningTraceroute,
+                            onClick = { traceIpMode = mode },
+                            label = { Text(mode.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("tools_traceroute_mode_${mode.name.lowercase()}"),
                         )
                     }
                 }
@@ -638,7 +672,7 @@ fun ToolsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
-                        onClick = { onRunTraceroute(traceTarget, traceMaxHops) },
+                        onClick = { onRunTraceroute(traceTarget, traceMaxHops, traceIpMode) },
                         enabled = !state.isRunningTraceroute && traceTarget.isNotBlank(),
                         modifier = Modifier
                             .weight(1f)

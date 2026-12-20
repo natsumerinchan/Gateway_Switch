@@ -547,31 +547,53 @@ object GatewayCommandBuilder {
         return Result.success(script)
     }
 
-    fun buildTracerouteScript(target: String, maxHops: Int = 15): Result<String> {
+    fun buildTracerouteScript(
+        target: String,
+        maxHops: Int = 15,
+        ipMode: TracerouteIpMode = TracerouteIpMode.AUTO,
+    ): Result<String> {
         val cleanTarget = target.trim()
         if (!IpValidator.isValidHostnameOrIp(cleanTarget)) {
             return Result.failure(IllegalArgumentException("目标域名或 IP 格式无效：$cleanTarget"))
         }
+        val targetIsV4Literal = IpValidator.isValidIpv4(cleanTarget)
+        val targetIsV6Literal = IpValidator.isValidIpv6(cleanTarget)
+        if (ipMode == TracerouteIpMode.IPV4 && targetIsV6Literal) {
+            return Result.failure(IllegalArgumentException("当前已选 IPv4 模式，请输入域名或 IPv4 地址"))
+        }
+        if (ipMode == TracerouteIpMode.IPV6 && targetIsV4Literal) {
+            return Result.failure(IllegalArgumentException("当前已选 IPv6 模式，请输入域名或 IPv6 地址"))
+        }
         val hops = maxHops.coerceIn(1, 30)
-        val isV6 = IpValidator.isValidIpv6(cleanTarget)
+        val isV6 = when (ipMode) {
+            TracerouteIpMode.IPV6 -> true
+            TracerouteIpMode.IPV4 -> false
+            TracerouteIpMode.AUTO -> targetIsV6Literal
+        }
+        val modeTag = if (isV6) "IPv6" else "IPv4"
         val trCmd = if (isV6) "traceroute6" else "traceroute"
         val pingCmd = if (isV6) "ping6" else "ping"
+        val familyFlag = if (isV6) "-6" else "-4"
         val script = """
             export PATH="/system/bin:/system/xbin:/vendor/bin:${'$'}PATH"
             if command -v $trCmd >/dev/null 2>&1; then
-              echo "[METHOD] $trCmd"
-              $trCmd -n -m $hops -w 2 '$cleanTarget'
+              echo "[METHOD] $trCmd ($modeTag)"
+              TR_FLAG=""
+              if [ "$ipMode" != "AUTO" ] && $trCmd --help 2>&1 | grep -q -- '$familyFlag'; then
+                TR_FLAG="$familyFlag"
+              fi
+              $trCmd ${'$'}TR_FLAG -n -m $hops -w 2 '$cleanTarget'
               exit ${'$'}?
             fi
             for BB in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox "${'$'}(command -v busybox 2>/dev/null)"; do
               if [ -n "${'$'}BB" ] && [ -x "${'$'}BB" ] && "${'$'}BB" --list 2>/dev/null | grep -qx '$trCmd'; then
-                echo "[METHOD] busybox $trCmd"
+                echo "[METHOD] busybox $trCmd ($modeTag)"
                 "${'$'}BB" $trCmd -n -m $hops -w 2 '$cleanTarget'
                 exit ${'$'}?
               fi
             done
-            echo "[METHOD] $pingCmd TTL 探测 (最多 $hops 跳)"
-            echo "traceroute to $cleanTarget, $hops hops max"
+            echo "[METHOD] $pingCmd TTL 探测 ($modeTag · 最多 $hops 跳)"
+            echo "traceroute ($modeTag) to $cleanTarget, $hops hops max"
             TTL=1
             while [ "${'$'}TTL" -le $hops ]; do
               OUT="${'$'}($pingCmd -n -c 1 -W 1 -t "${'$'}TTL" '$cleanTarget' 2>&1)"

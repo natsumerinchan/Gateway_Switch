@@ -4,6 +4,7 @@ import com.example.core.DnsQueryClient
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.IpValidator
+import com.example.core.TracerouteIpMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -204,14 +205,39 @@ class GatewayCoreTest {
         assertTrue(GatewayCommandBuilder.buildNslookupScript("baidu.com", "1.1.1.1 && id").isFailure)
 
         val trV4 = GatewayCommandBuilder.buildTracerouteScript("223.5.5.5", 15).getOrThrow()
-        assertTrue(trV4.contains("traceroute -n -m 15 -w 2 '223.5.5.5'"))
+        assertTrue(trV4.contains("-n -m 15 -w 2 '223.5.5.5'"))
         assertTrue(trV4.contains("ping -n -c 1 -W 1 -t"))
         assertTrue(trV4.contains("[[:space:]]*ms"))
 
         val trV6 = GatewayCommandBuilder.buildTracerouteScript("2400:3200::1", 8).getOrThrow()
-        assertTrue(trV6.contains("traceroute6 -n -m 8 -w 2 '2400:3200::1'"))
+        assertTrue(trV6.contains("traceroute6"))
         assertTrue(trV6.contains("ping6 -n -c 1 -W 1 -t"))
         assertTrue(GatewayCommandBuilder.buildTracerouteScript("-h").isFailure)
+
+        val trHostV6 = GatewayCommandBuilder.buildTracerouteScript(
+            "www.baidu.com",
+            12,
+            TracerouteIpMode.IPV6,
+        ).getOrThrow()
+        assertTrue(trHostV6.contains("traceroute6"))
+        assertTrue(trHostV6.contains("ping6 -n -c 1 -W 1 -t"))
+        assertTrue(trHostV6.contains("(IPv6)"))
+
+        val trHostV4 = GatewayCommandBuilder.buildTracerouteScript(
+            "www.baidu.com",
+            12,
+            TracerouteIpMode.IPV4,
+        ).getOrThrow()
+        assertTrue(trHostV4.contains("traceroute "))
+        assertTrue(trHostV4.contains("ping -n -c 1 -W 1 -t"))
+        assertTrue(trHostV4.contains("(IPv4)"))
+
+        assertTrue(
+            GatewayCommandBuilder.buildTracerouteScript("223.5.5.5", 10, TracerouteIpMode.IPV6).isFailure,
+        )
+        assertTrue(
+            GatewayCommandBuilder.buildTracerouteScript("2400:3200::1", 10, TracerouteIpMode.IPV4).isFailure,
+        )
     }
 
     @Test

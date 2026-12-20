@@ -11,6 +11,7 @@ import com.example.core.NetworkInspector
 import com.example.core.PingResult
 import com.example.core.RootShell
 import com.example.core.RootStatus
+import com.example.core.TracerouteIpMode
 import com.example.data.AppDatabase
 import com.example.data.AppPreferences
 import com.example.data.ExecutionLogEntity
@@ -624,11 +625,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun runTraceroute(target: String, maxHops: Int = 15) {
+    fun runTraceroute(
+        target: String,
+        maxHops: Int = 15,
+        ipMode: TracerouteIpMode = TracerouteIpMode.AUTO,
+    ) {
         viewModelScope.launch {
             ephemeral.update { it.copy(isRunningTraceroute = true, tracerouteResult = null) }
             val hasRoot = ephemeral.value.rootStatus == RootStatus.GRANTED
-            val res = inspector.runTraceroute(target, maxHops, hasRoot)
+            val res = inspector.runTraceroute(target, maxHops, ipMode, hasRoot)
             ephemeral.update { it.copy(isRunningTraceroute = false, tracerouteResult = res) }
         }
     }
