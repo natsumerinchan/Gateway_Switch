@@ -106,6 +106,17 @@ object IpValidator {
         return a == b
     }
 
+    /**
+     * Returns the canonical network CIDR (e.g. "192.168.1.0/24") for a given IPv4 address and prefix.
+     */
+    fun ipv4NetworkCidr(ip: String, prefix: Int): String? {
+        if (!isValidIpv4(ip) || prefix !in 1..32) return null
+        val mask = (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
+        val net = ipv4ToLong(ip) and mask
+        val netIp = "${(net shr 24) and 0xFF}.${(net shr 16) and 0xFF}.${(net shr 8) and 0xFF}.${net and 0xFF}"
+        return "$netIp/$prefix"
+    }
+
     private fun ipv4ToLong(ip: String): Long {
         val p = ip.trim().split(".").map { it.toLong() }
         return (p[0] shl 24) or (p[1] shl 16) or (p[2] shl 8) or p[3]

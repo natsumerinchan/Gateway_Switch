@@ -25,52 +25,79 @@ object GatewayCommandBuilder {
         lines += "set -e"
         lines += "IFACE='$iface'"
         lines += ""
-        lines += "# 查找 Android 策略路由对应的接口路由表"
-        lines += "TABLE=\"\$(ip rule show | grep -E \"oif \$IFACE |lookup \$IFACE\" | awk '{for(i=1;i<=NF;i++) if(\$i==\"lookup\") print \$(i+1)}' | head -n1)\""
+        lines += "# 确保网卡处于 UP 状态"
+        lines += "ip link set dev \$IFACE up 2>/dev/null || true"
+        lines += ""
+        lines += "# 查找 Android 策略路由对应的接口路由表（排除 main/local/default）"
+        lines += "find_table() {"
+        lines += "  ip rule show 2>/dev/null | grep -E \"oif \$IFACE( |\$)|lookup \$IFACE( |\$)\" | awk '{for(i=1;i<=NF;i++) if(\$i==\"lookup\" && \$(i+1)!=\"local\" && \$(i+1)!=\"main\" && \$(i+1)!=\"default\" && \$(i+1)!=\"unspec\") {print \$(i+1); exit}}'"
+        lines += "}"
+        lines += "TABLE=\"\$(find_table)\""
         lines += "if [ -z \"\$TABLE\" ]; then"
-        lines += "  TABLE=\"\$(ip -4 route show table all dev \$IFACE 2>/dev/null | awk '/default/{for(i=1;i<=NF;i++) if(\$i==\"table\") print \$(i+1)}' | head -n1)\""
+        lines += "  TABLE=\"\$(ip -4 route show table all dev \$IFACE 2>/dev/null | awk '/default/{for(i=1;i<=NF;i++) if(\$i==\"table\" && \$(i+1)!=\"main\" && \$(i+1)!=\"local\") {print \$(i+1); exit}}')\""
+        lines += "fi"
+        lines += "if [ -z \"\$TABLE\" ]; then"
+        lines += "  TABLE=\"\$(ip -6 route show table all dev \$IFACE 2>/dev/null | awk '/default/{for(i=1;i<=NF;i++) if(\$i==\"table\" && \$(i+1)!=\"main\" && \$(i+1)!=\"local\") {print \$(i+1); exit}}')\""
         lines += "fi"
         lines += "echo \"[INFO] iface=\$IFACE table=\${TABLE:-main}\""
         lines += ""
 
-        // Step 1: IPv4 address
+        // Step 1: Non-destructive IPv4 address switch (avoids dropping netd routing table)
         if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
             val ip = profile.ipv4Address.trim()
             val prefix = profile.ipv4Prefix
-            lines += "# 1. 配置静态 IPv4 地址"
-            lines += "ip -4 addr flush dev \$IFACE scope global"
-            lines += "ip -4 addr add '$ip/$prefix' brd + dev \$IFACE"
-            lines += "ip link set dev \$IFACE up"
-            lines += "echo \"[OK] IPv4 地址已设置为 $ip/$prefix\""
+            val newCidr = "$ip/$prefix"
+            lines += "# 1. 无缝切换静态 IPv4 地址（先添加后清理旧地址，防止 netd 销毁策略路由表）"
+            lines += "ip -4 addr replace '$newCidr' brd + dev \$IFACE 2>/dev/null || ip -4 addr add '$newCidr' brd + dev \$IFACE 2>/dev/null || true"
+            lines += "for OLD_ADDR in \$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}'); do"
+            lines += "  if [ \"\$OLD_ADDR\" != '$newCidr' ]; then"
+            lines += "    ip -4 addr del \"\$OLD_ADDR\" dev \$IFACE 2>/dev/null || true"
+            lines += "  fi"
+            lines += "done"
+            lines += "if [ -z \"\$TABLE\" ]; then"
+            lines += "  TABLE=\"\$(find_table)\""
+            lines += "fi"
+            lines += "echo \"[OK] IPv4 地址已设置为 $newCidr\""
             lines += ""
         }
 
-        // Step 2: IPv4 gateway
+        // Step 2: IPv4 gateway (ensure subnet & host route exist in target table + onlink fallback)
         if (v4Gw.isNotEmpty()) {
-            lines += "# 2. 配置 IPv4 默认网关（同步 main 与策略路由表）"
-            val needHostRoute = !profile.keepCurrentIpv4 &&
-                profile.ipv4Address.isNotBlank() &&
-                !IpValidator.isSameIpv4Subnet(profile.ipv4Address, v4Gw, profile.ipv4Prefix)
-            if (needHostRoute) {
-                lines += "ip -4 route replace '$v4Gw/32' dev \$IFACE scope link || true"
+            lines += "# 2. 配置 IPv4 默认网关（先补全直连子网/主机路由并支持 onlink，避免 Network is unreachable）"
+            val subnetCidr = if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
+                IpValidator.ipv4NetworkCidr(profile.ipv4Address, profile.ipv4Prefix)
+            } else null
+            val staticIp = if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
+                profile.ipv4Address.trim()
+            } else null
+
+            // Main table
+            if (subnetCidr != null && staticIp != null) {
+                lines += "ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link 2>/dev/null || true"
             }
-            lines += "ip -4 route replace default via '$v4Gw' dev \$IFACE || true"
+            lines += "ip -4 route replace '$v4Gw/32' dev \$IFACE scope link 2>/dev/null || true"
+            lines += "ip -4 route replace default via '$v4Gw' dev \$IFACE 2>/dev/null || ip -4 route replace default via '$v4Gw' dev \$IFACE onlink 2>/dev/null || true"
+
+            // Android per-interface policy routing table
             lines += "if [ -n \"\$TABLE\" ] && [ \"\$TABLE\" != \"main\" ]; then"
-            if (needHostRoute) {
-                lines += "  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$TABLE\" || true"
+            if (subnetCidr != null && staticIp != null) {
+                lines += "  ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' table \"\$TABLE\" 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link table \"\$TABLE\" 2>/dev/null || true"
             }
-            lines += "  ip -4 route replace default via '$v4Gw' dev \$IFACE table \"\$TABLE\""
+            lines += "  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$TABLE\" 2>/dev/null || true"
+            lines += "  ip -4 route replace default via '$v4Gw' dev \$IFACE table \"\$TABLE\" 2>/dev/null || ip -4 route replace default via '$v4Gw' dev \$IFACE onlink table \"\$TABLE\""
             lines += "fi"
             lines += "echo \"[OK] IPv4 网关已设置为 $v4Gw\""
             lines += ""
         }
 
-        // Step 3: IPv6 gateway
+        // Step 3: IPv6 gateway (ensure host route & onlink fallback to avoid Network is unreachable)
         if (v6Gw.isNotEmpty()) {
-            lines += "# 3. 配置 IPv6 默认网关（支持 fe80:: 链路本地与全球单播）"
-            lines += "ip -6 route replace default via '$v6Gw' dev \$IFACE || true"
+            lines += "# 3. 配置 IPv6 默认网关（支持 fe80:: 链路本地与全球单播，兼容 onlink）"
+            lines += "ip -6 route replace '$v6Gw/128' dev \$IFACE 2>/dev/null || true"
+            lines += "ip -6 route replace default via '$v6Gw' dev \$IFACE 2>/dev/null || ip -6 route replace default via '$v6Gw' dev \$IFACE onlink 2>/dev/null || true"
             lines += "if [ -n \"\$TABLE\" ] && [ \"\$TABLE\" != \"main\" ]; then"
-            lines += "  ip -6 route replace default via '$v6Gw' dev \$IFACE table \"\$TABLE\""
+            lines += "  ip -6 route replace '$v6Gw/128' dev \$IFACE table \"\$TABLE\" 2>/dev/null || true"
+            lines += "  ip -6 route replace default via '$v6Gw' dev \$IFACE table \"\$TABLE\" 2>/dev/null || ip -6 route replace default via '$v6Gw' dev \$IFACE onlink table \"\$TABLE\""
             lines += "fi"
             lines += "echo \"[OK] IPv6 网关已设置为 $v6Gw\""
             lines += ""

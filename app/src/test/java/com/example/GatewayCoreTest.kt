@@ -60,16 +60,19 @@ class GatewayCoreTest {
         val result = GatewayCommandBuilder.buildApplyScript(profile)
         assertTrue(result.isSuccess)
         val script = result.getOrThrow()
-        assertTrue(script.contains("ip -4 addr flush dev \$IFACE scope global"))
-        assertTrue(script.contains("ip -4 addr add '192.168.1.150/24' brd + dev \$IFACE"))
+        assertFalse(script.contains("ip -4 addr flush"))
+        assertTrue(script.contains("ip -4 addr replace '192.168.1.150/24' brd + dev \$IFACE"))
+        assertTrue(script.contains("ip -4 route replace '192.168.1.0/24' dev \$IFACE scope link"))
+        assertTrue(script.contains("ip -4 route replace '192.168.1.2/32' dev \$IFACE scope link"))
         assertTrue(script.contains("ip -4 route replace default via '192.168.1.2' dev \$IFACE"))
+        assertTrue(script.contains("onlink table \"\$TABLE\""))
         assertTrue(script.contains("ip -6 route replace default via 'fe80::1' dev \$IFACE"))
         assertTrue(script.contains("ndc resolver setnetdns"))
         assertTrue(script.contains("'192.168.1.2' '223.5.5.5' '2400:3200::1'"))
     }
 
     @Test
-    fun commandBuilderKeepCurrentIpv4SkipsFlush() {
+    fun commandBuilderKeepCurrentIpv4SkipsAddrChangeAndAddsHostRoute() {
         val profile = GatewayProfile(
             name = "仅切旁路由网关",
             interfaceName = "wlan0",
@@ -79,6 +82,8 @@ class GatewayCoreTest {
         )
         val script = GatewayCommandBuilder.buildApplyScript(profile).getOrThrow()
         assertFalse(script.contains("ip -4 addr flush"))
+        assertFalse(script.contains("ip -4 addr replace"))
+        assertTrue(script.contains("ip -4 route replace '192.168.1.2/32' dev \$IFACE scope link"))
         assertTrue(script.contains("ip -4 route replace default via '192.168.1.2'"))
     }
 
@@ -104,6 +109,9 @@ class GatewayCoreTest {
             ipv4Gateway = "10.0.2.1",
         )
         val script = GatewayCommandBuilder.buildApplyScript(profile).getOrThrow()
+        assertEquals("10.0.1.0/24", IpValidator.ipv4NetworkCidr("10.0.1.50", 24))
+        assertTrue(script.contains("ip -4 route replace '10.0.1.0/24' dev \$IFACE scope link"))
         assertTrue(script.contains("ip -4 route replace '10.0.2.1/32' dev \$IFACE scope link"))
+        assertTrue(script.contains("onlink"))
     }
 }
