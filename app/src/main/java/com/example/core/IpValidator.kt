@@ -1,0 +1,223 @@
+package com.example.core
+
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+
+object IpValidator {
+
+    private val INTERFACE_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9._-]{0,14}$")
+    private val IPV4_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val IPV6_CHAR_REGEX = Regex("^[0-9a-fA-F:]+(\\.[0-9]{1,3}){0,3}$")
+
+    fun isValidInterfaceName(name: String): Boolean {
+        val trimmed = name.trim()
+        return INTERFACE_REGEX.matches(trimmed)
+    }
+
+    fun isValidIpv4(ip: String): Boolean {
+        val trimmed = ip.trim()
+        val match = IPV4_REGEX.matchEntire(trimmed) ?: return false
+        return match.groupValues.drop(1).all { octet ->
+            val value = octet.toIntOrNull() ?: return false
+            value in 0..255 && (octet == "0" || !octet.startsWith("0"))
+        }
+    }
+
+    fun isValidPrefixLength(prefix: Int): Boolean = prefix in 1..32
+
+    fun isValidIpv6(ip: String): Boolean {
+        val raw = ip.trim()
+        if (raw.isEmpty()) return false
+        // Strip optional zone suffix only if strictly alphanumeric interface name
+        val parts = raw.split("%", limit = 2)
+        val addrPart = parts[0]
+        if (parts.size == 2 && !isValidInterfaceName(parts[1])) return false
+        if (!addrPart.contains(":") || !IPV6_CHAR_REGEX.matches(addrPart)) return false
+        // Avoid accidental IPv4-only strings or triple colons
+        if (addrPart.contains(":::")) return false
+        val doubleColonCount = Regex("::").findAll(addrPart).count()
+        if (doubleColonCount > 1) return false
+
+        return try {
+            val parsed = parseNumericIp(addrPart)
+            parsed is Inet6Address
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun parseDnsList(raw: String): List<String> {
+        return raw.split(',', '，', ';', '；', '\n', ' ')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun validateIpv4DnsList(raw: String): Pair<List<String>, List<String>> {
+        val tokens = parseDnsList(raw)
+        val invalid = tokens.filterNot { isValidIpv4(it) }
+        return tokens to invalid
+    }
+
+    fun validateIpv6DnsList(raw: String): Pair<List<String>, List<String>> {
+        val tokens = parseDnsList(raw)
+        val invalid = tokens.filterNot { isValidIpv6(it) }
+        return tokens to invalid
+    }
+
+    fun stripZoneId(ipv6: String): String = ipv6.trim().substringBefore("%")
+
+    fun prefixToSubnetMask(prefix: Int): String {
+        if (prefix !in 0..32) return "255.255.255.0"
+        val mask = if (prefix == 0) 0L else (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
+        return "${(mask shr 24) and 0xFF}.${(mask shr 16) and 0xFF}.${(mask shr 8) and 0xFF}.${mask and 0xFF}"
+    }
+
+    fun subnetMaskToPrefix(mask: String): Int? {
+        if (!isValidIpv4(mask)) return null
+        val octets = mask.trim().split(".").map { it.toInt() }
+        val value = (octets[0].toLong() shl 24) or
+            (octets[1].toLong() shl 16) or
+            (octets[2].toLong() shl 8) or
+            octets[3].toLong()
+        var seenZero = false
+        var count = 0
+        for (bit in 31 downTo 0) {
+            val isOne = ((value shr bit) and 1L) == 1L
+            if (isOne) {
+                if (seenZero) return null
+                count++
+            } else {
+                seenZero = true
+            }
+        }
+        return count.takeIf { it in 1..32 }
+    }
+
+    /**
+     * Checks if hostA and hostB belong to the same IPv4 subnet given prefix length.
+     */
+    fun isSameIpv4Subnet(ipA: String, ipB: String, prefix: Int): Boolean {
+        if (!isValidIpv4(ipA) || !isValidIpv4(ipB) || prefix !in 1..32) return false
+        val mask = (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
+        val a = ipv4ToLong(ipA) and mask
+        val b = ipv4ToLong(ipB) and mask
+        return a == b
+    }
+
+    private fun ipv4ToLong(ip: String): Long {
+        val p = ip.trim().split(".").map { it.toLong() }
+        return (p[0] shl 24) or (p[1] shl 16) or (p[2] shl 8) or p[3]
+    }
+
+    /**
+     * Parse IPv6 or IPv4 literal strictly without triggering DNS resolution.
+     */
+    private fun parseNumericIp(literal: String): InetAddress {
+        val trimmed = literal.trim()
+        // For pure IPv6 strings without dots, parse manually into 16 bytes to guarantee no DNS lookup
+        if (trimmed.contains(":") && !trimmed.contains(".")) {
+            val bytes = parseIpv6Bytes(trimmed)
+                ?: throw IllegalArgumentException("Invalid IPv6 address")
+            return InetAddress.getByAddress(bytes)
+        }
+        // Embedded IPv4-in-IPv6 (e.g., ::ffff:192.0.2.128)
+        if (trimmed.contains(":") && trimmed.contains(".")) {
+            val lastColon = trimmed.lastIndexOf(':')
+            val ipv4Part = trimmed.substring(lastColon + 1)
+            if (!isValidIpv4(ipv4Part)) throw IllegalArgumentException("Invalid embedded IPv4")
+            val v4 = ipv4Part.split(".").map { it.toInt() }
+            val hex1 = "%x%02x".format(v4[0], v4[1])
+            val hex2 = "%x%02x".format(v4[2], v4[3])
+            val rewritten = trimmed.substring(0, lastColon + 1) + "$hex1:$hex2"
+            val bytes = parseIpv6Bytes(rewritten)
+                ?: throw IllegalArgumentException("Invalid IPv6 address")
+            return InetAddress.getByAddress(bytes)
+        }
+        if (!isValidIpv4(trimmed)) throw IllegalArgumentException("Invalid IPv4 address")
+        val v4Bytes = trimmed.split(".").map { it.toInt().toByte() }.toByteArray()
+        val addr = InetAddress.getByAddress(v4Bytes)
+        check(addr is Inet4Address)
+        return addr
+    }
+
+    private fun parseIpv6Bytes(addr: String): ByteArray? {
+        val sides = addr.split("::")
+        if (sides.size > 2) return null
+
+        val left = if (sides[0].isEmpty()) emptyList() else sides[0].split(":")
+        val right = if (sides.size == 2 && sides[1].isNotEmpty()) sides[1].split(":") else emptyList()
+
+        val groups = if (sides.size == 2) {
+            val missing = 8 - (left.size + right.size)
+            if (missing < 1) return null
+            left + List(missing) { "0" } + right
+        } else {
+            if (left.size != 8) return null
+            left
+        }
+
+        val bytes = ByteArray(16)
+        for (i in 0 until 8) {
+            val group = groups[i]
+            if (group.isEmpty() || group.length > 4) return null
+            val value = group.toIntOrNull(16) ?: return null
+            if (value !in 0..0xFFFF) return null
+            bytes[i * 2] = ((value shr 8) and 0xFF).toByte()
+            bytes[i * 2 + 1] = (value and 0xFF).toByte()
+        }
+        return bytes
+    }
+
+    fun validateProfile(profile: GatewayProfile): List<String> {
+        val errors = mutableListOf<String>()
+        if (profile.name.isBlank()) {
+            errors.add("请输入配置方案名称")
+        }
+        if (!isValidInterfaceName(profile.interfaceName)) {
+            errors.add("网卡接口名称格式无效（例如 wlan0、eth0）")
+        }
+
+        if (!profile.keepCurrentIpv4) {
+            if (profile.ipv4Address.isBlank()) {
+                errors.add("未勾选“保留当前 IPv4”时，请填写 IPv4 地址")
+            } else if (!isValidIpv4(profile.ipv4Address)) {
+                errors.add("IPv4 地址格式无效：${profile.ipv4Address}")
+            }
+            if (!isValidPrefixLength(profile.ipv4Prefix)) {
+                errors.add("前缀长度必须在 1 到 32 之间")
+            }
+        }
+
+        if (profile.ipv4Gateway.isNotBlank() && !isValidIpv4(profile.ipv4Gateway)) {
+            errors.add("IPv4 网关格式无效：${profile.ipv4Gateway}")
+        }
+
+        val (v4DnsList, v4Invalid) = validateIpv4DnsList(profile.ipv4Dns)
+        if (v4Invalid.isNotEmpty()) {
+            errors.add("IPv4 DNS 格式无效：${v4Invalid.joinToString(", ")}")
+        }
+
+        if (profile.ipv6Enabled) {
+            if (profile.ipv6Gateway.isNotBlank() && !isValidIpv6(profile.ipv6Gateway)) {
+                errors.add("IPv6 网关格式无效：${profile.ipv6Gateway}")
+            }
+            val (_, v6Invalid) = validateIpv6DnsList(profile.ipv6Dns)
+            if (v6Invalid.isNotEmpty()) {
+                errors.add("IPv6 DNS 格式无效：${v6Invalid.joinToString(", ")}")
+            }
+        }
+
+        val hasAnyAction = (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) ||
+            profile.ipv4Gateway.isNotBlank() ||
+            v4DnsList.isNotEmpty() ||
+            (profile.ipv6Enabled && (profile.ipv6Gateway.isNotBlank() || parseDnsList(profile.ipv6Dns).isNotEmpty()))
+
+        if (!hasAnyAction) {
+            errors.add("请至少配置一项 IPv4 地址、网关或 DNS 参数")
+        }
+
+        return errors
+    }
+}

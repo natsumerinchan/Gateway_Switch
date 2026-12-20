@@ -1,0 +1,832 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.GatewayProfile
+import com.example.core.InterfaceSnapshot
+import com.example.ui.MainUiState
+import com.example.ui.components.MetricCell
+import com.example.ui.components.NetworkTopologyCanvas
+import com.example.ui.components.RootStatusBadge
+import com.example.ui.components.SmallTagPill
+import com.example.ui.theme.MonoValueStyle
+import com.example.ui.theme.ProfileTagColors
+import com.example.ui.theme.StatusSuccess
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SwitchboardScreen(
+    state: MainUiState,
+    onCheckRoot: () -> Unit,
+    onRefreshNetwork: () -> Unit,
+    onSelectInterface: (String) -> Unit,
+    onSaveCurrentAsProfile: () -> Unit,
+    onCreateNewProfile: () -> Unit,
+    onRestoreDhcp: () -> Unit,
+    onApplyProfile: (GatewayProfile) -> Unit,
+    onEditProfile: (GatewayProfile) -> Unit,
+    onDuplicateProfile: (GatewayProfile) -> Unit,
+    onDeleteProfile: (GatewayProfile) -> Unit,
+    onPreviewScript: (GatewayProfile) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Header row
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = stringResource(R.string.app_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RootStatusBadge(
+                        status = state.rootStatus,
+                        onClick = onCheckRoot,
+                    )
+                    IconButton(
+                        onClick = onRefreshNetwork,
+                        modifier = Modifier.testTag("refresh_network_button"),
+                    ) {
+                        if (state.isRefreshingNetwork) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = stringResource(R.string.refresh_network_desc),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Hero Current Network Card
+        item {
+            CurrentNetworkHeroCard(
+                interfaces = state.interfaces,
+                active = state.activeSnapshot,
+                isRestoringDhcp = state.isRestoringDhcp,
+                onSelectInterface = onSelectInterface,
+                onSaveCurrentAsProfile = onSaveCurrentAsProfile,
+                onRestoreDhcp = onRestoreDhcp,
+            )
+        }
+
+        // Profiles Section Title
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.profiles_section_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    if (state.profiles.isNotEmpty()) {
+                        SmallTagPill(
+                            text = "${state.profiles.size}",
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Empty state or profile list
+        if (state.profiles.isEmpty()) {
+            item {
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+                ) {
+                    EmptyProfilesCard(
+                        onSaveCurrent = onSaveCurrentAsProfile,
+                        onCreateNew = onCreateNewProfile,
+                    )
+                }
+            }
+        } else {
+            items(state.profiles, key = { it.id }) { profile ->
+                GatewayProfileCard(
+                    profile = profile,
+                    isApplying = state.applyingProfileId == profile.id,
+                    isBusy = state.applyingProfileId != null || state.isRestoringDhcp,
+                    onApply = { onApplyProfile(profile) },
+                    onEdit = { onEditProfile(profile) },
+                    onDuplicate = { onDuplicateProfile(profile) },
+                    onDelete = { onDeleteProfile(profile) },
+                    onPreviewScript = { onPreviewScript(profile) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CurrentNetworkHeroCard(
+    interfaces: List<InterfaceSnapshot>,
+    active: InterfaceSnapshot,
+    isRestoringDhcp: Boolean,
+    onSelectInterface: (String) -> Unit,
+    onSaveCurrentAsProfile: () -> Unit,
+    onRestoreDhcp: () -> Unit,
+) {
+    val gradientStart = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    val gradientEnd = MaterialTheme.colorScheme.surface
+    val hasIpv6 = active.ipv6Gateway.isNotBlank() || active.ipv6DnsServers.isNotEmpty()
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(colors = listOf(gradientStart, gradientEnd)),
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Card header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (active.interfaceName.startsWith("eth")) {
+                                Icons.Filled.Lan
+                            } else {
+                                Icons.Filled.Wifi
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = stringResource(R.string.current_network_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (active.isUp) StatusSuccess
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    ),
+                            )
+                            Text(
+                                text = "${active.interfaceName} · ${if (active.isUp) "已连接" else "未连接"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                if (hasIpv6) {
+                    SmallTagPill(
+                        text = "双栈 IPv6",
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+
+            // Interface selector chips when multiple interfaces detected
+            if (interfaces.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    interfaces.forEach { snap ->
+                        FilterChip(
+                            selected = snap.interfaceName == active.interfaceName,
+                            onClick = { onSelectInterface(snap.interfaceName) },
+                            label = {
+                                Text(
+                                    text = snap.interfaceName,
+                                    style = MonoValueStyle.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            // Animated route topology strip
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                NetworkTopologyCanvas(isUp = active.isUp, hasIpv6 = hasIpv6)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = active.interfaceName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = active.ipv4Gateway.ifBlank { "默认网关" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = active.ipv4DnsServers.firstOrNull() ?: "DNS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+            // IPv4 grid
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MetricCell(
+                    label = stringResource(R.string.label_ipv4_address),
+                    value = if (active.ipv4Address.isNotBlank()) {
+                        "${active.ipv4Address}/${active.ipv4Prefix}"
+                    } else "",
+                    modifier = Modifier.weight(1f),
+                )
+                MetricCell(
+                    label = stringResource(R.string.label_ipv4_gateway),
+                    value = active.ipv4Gateway,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            MetricCell(
+                label = stringResource(R.string.label_ipv4_dns),
+                value = active.ipv4DnsServers.joinToString("  ·  "),
+            )
+
+            // IPv6 grid
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MetricCell(
+                    label = stringResource(R.string.label_ipv6_gateway),
+                    value = active.ipv6Gateway,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.weight(1f),
+                )
+                MetricCell(
+                    label = stringResource(R.string.label_ipv6_dns),
+                    value = active.ipv6DnsServers.joinToString("\n"),
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Action row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onSaveCurrentAsProfile,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("save_current_network_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BookmarkAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_save_current),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRestoreDhcp,
+                    enabled = !isRestoringDhcp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("restore_dhcp_button"),
+                ) {
+                    if (isRestoringDhcp) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Restore,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_restore_dhcp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyProfilesCard(
+    onSaveCurrent: () -> Unit,
+    onCreateNew: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Router,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+            Text(
+                text = stringResource(R.string.profiles_empty_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.profiles_empty_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onSaveCurrent,
+                    modifier = Modifier.testTag("empty_save_current_button"),
+                ) {
+                    Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("导入当前")
+                }
+                Button(
+                    onClick = onCreateNew,
+                    modifier = Modifier.testTag("empty_create_profile_button"),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_new_profile))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GatewayProfileCard(
+    profile: GatewayProfile,
+    isApplying: Boolean,
+    isBusy: Boolean,
+    onApply: () -> Unit,
+    onEdit: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+    onPreviewScript: () -> Unit,
+) {
+    val accentColor = ProfileTagColors[profile.colorTag.coerceIn(0, ProfileTagColors.lastIndex)]
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("profile_card_${profile.id}"),
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(
+            width = if (profile.isLastApplied) 1.5.dp else 1.dp,
+            color = if (profile.isLastApplied) accentColor else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = if (profile.isLastApplied) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Top bar of card: Accent dot + Title + Overflow menu
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 4.dp, height = 28.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(accentColor),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = profile.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (profile.isLastApplied) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = stringResource(R.string.badge_applied),
+                                tint = StatusSuccess,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    if (profile.description.isNotBlank()) {
+                        Text(
+                            text = profile.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.testTag("profile_menu_${profile.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "更多操作",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_edit)) },
+                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_preview_script)) },
+                            leadingIcon = { Icon(Icons.Filled.Terminal, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onPreviewScript()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_duplicate)) },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onDuplicate()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Metadata pills row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (profile.isLastApplied) {
+                    SmallTagPill(text = stringResource(R.string.badge_applied), color = StatusSuccess)
+                }
+                SmallTagPill(text = profile.interfaceName, color = accentColor)
+                SmallTagPill(
+                    text = if (profile.keepCurrentIpv4) {
+                        stringResource(R.string.badge_route_dns_only)
+                    } else {
+                        stringResource(R.string.badge_full_config)
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (profile.ipv6Enabled && (profile.ipv6Gateway.isNotBlank() || profile.ipv6Dns.isNotBlank())) {
+                    SmallTagPill(
+                        text = stringResource(R.string.badge_ipv6),
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+
+            // Details grid
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MetricCell(
+                            label = "IPv4 地址",
+                            value = if (profile.keepCurrentIpv4) {
+                                stringResource(R.string.value_keep_current)
+                            } else if (profile.ipv4Address.isNotBlank()) {
+                                "${profile.ipv4Address}/${profile.ipv4Prefix}"
+                            } else "未修改",
+                            modifier = Modifier.weight(1f),
+                        )
+                        MetricCell(
+                            label = "IPv4 网关",
+                            value = profile.ipv4Gateway.ifBlank { "未修改" },
+                            accentColor = accentColor,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (profile.ipv4Dns.isNotBlank()) {
+                        MetricCell(
+                            label = "IPv4 DNS",
+                            value = profile.ipv4Dns,
+                        )
+                    }
+                    if (profile.ipv6Enabled && (profile.ipv6Gateway.isNotBlank() || profile.ipv6Dns.isNotBlank())) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (profile.ipv6Gateway.isNotBlank()) {
+                                MetricCell(
+                                    label = "IPv6 网关",
+                                    value = profile.ipv6Gateway,
+                                    accentColor = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (profile.ipv6Dns.isNotBlank()) {
+                                MetricCell(
+                                    label = "IPv6 DNS",
+                                    value = profile.ipv6Dns,
+                                    accentColor = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom action bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(onClick = onPreviewScript) {
+                        Icon(
+                            imageVector = Icons.Filled.Terminal,
+                            contentDescription = stringResource(R.string.action_preview_script),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    IconButton(onClick = onEdit) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = stringResource(R.string.action_edit),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    profile.lastAppliedAt?.let { ts ->
+                        Text(
+                            text = formatShortTime(ts),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onApply,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentColor,
+                        contentColor = Color(0xFF062020),
+                    ),
+                    modifier = Modifier.testTag("apply_profile_button_${profile.id}"),
+                ) {
+                    if (isApplying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color(0xFF062020),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_applying), fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Icon(
+                            imageVector = if (profile.isLastApplied) Icons.AutoMirrored.Filled.AltRoute else Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_apply_now), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatShortTime(epochMs: Long): String {
+    val sdf = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    return "上次 ${sdf.format(Date(epochMs))}"
+}

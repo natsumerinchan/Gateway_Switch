@@ -1,0 +1,6 @@
+{
+  "name": "网关切换",
+  "description": "使用 Root 权限一键切换局域网 IPv4/IPv6 地址、网关与 DNS 的配置方案管理工具",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

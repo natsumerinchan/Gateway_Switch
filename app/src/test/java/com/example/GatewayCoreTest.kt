@@ -1,0 +1,109 @@
+package com.example
+
+import com.example.core.GatewayCommandBuilder
+import com.example.core.GatewayProfile
+import com.example.core.IpValidator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GatewayCoreTest {
+
+    @Test
+    fun ipv4Validation() {
+        assertTrue(IpValidator.isValidIpv4("192.168.1.2"))
+        assertTrue(IpValidator.isValidIpv4("10.0.0.1"))
+        assertTrue(IpValidator.isValidIpv4("0.0.0.0"))
+        assertFalse(IpValidator.isValidIpv4("256.1.1.1"))
+        assertFalse(IpValidator.isValidIpv4("192.168.01.1"))
+        assertFalse(IpValidator.isValidIpv4("192.168.1.1; rm -rf /"))
+        assertFalse(IpValidator.isValidIpv4(""))
+    }
+
+    @Test
+    fun ipv6Validation() {
+        assertTrue(IpValidator.isValidIpv6("fe80::1"))
+        assertTrue(IpValidator.isValidIpv6("fe80::1%wlan0"))
+        assertTrue(IpValidator.isValidIpv6("2400:3200::1"))
+        assertTrue(IpValidator.isValidIpv6("2606:4700:4700::1111"))
+        assertFalse(IpValidator.isValidIpv6("fe80:::1"))
+        assertFalse(IpValidator.isValidIpv6("2400::3200::1"))
+        assertFalse(IpValidator.isValidIpv6("fe80::1;id"))
+        assertFalse(IpValidator.isValidIpv6("192.168.1.1"))
+    }
+
+    @Test
+    fun cidrAndMaskConversion() {
+        assertEquals("255.255.255.0", IpValidator.prefixToSubnetMask(24))
+        assertEquals("255.255.0.0", IpValidator.prefixToSubnetMask(16))
+        assertEquals(24, IpValidator.subnetMaskToPrefix("255.255.255.0"))
+        assertEquals(25, IpValidator.subnetMaskToPrefix("255.255.255.128"))
+        assertNull(IpValidator.subnetMaskToPrefix("255.0.255.0"))
+    }
+
+    @Test
+    fun commandBuilderGeneratesFullDualStackScript() {
+        val profile = GatewayProfile(
+            name = "旁路由 OpenWrt",
+            interfaceName = "wlan0",
+            keepCurrentIpv4 = false,
+            ipv4Address = "192.168.1.150",
+            ipv4Prefix = 24,
+            ipv4Gateway = "192.168.1.2",
+            ipv4Dns = "192.168.1.2, 223.5.5.5",
+            ipv6Enabled = true,
+            ipv6Gateway = "fe80::1",
+            ipv6Dns = "2400:3200::1",
+        )
+        val result = GatewayCommandBuilder.buildApplyScript(profile)
+        assertTrue(result.isSuccess)
+        val script = result.getOrThrow()
+        assertTrue(script.contains("ip -4 addr flush dev \$IFACE scope global"))
+        assertTrue(script.contains("ip -4 addr add '192.168.1.150/24' brd + dev \$IFACE"))
+        assertTrue(script.contains("ip -4 route replace default via '192.168.1.2' dev \$IFACE"))
+        assertTrue(script.contains("ip -6 route replace default via 'fe80::1' dev \$IFACE"))
+        assertTrue(script.contains("ndc resolver setnetdns"))
+        assertTrue(script.contains("'192.168.1.2' '223.5.5.5' '2400:3200::1'"))
+    }
+
+    @Test
+    fun commandBuilderKeepCurrentIpv4SkipsFlush() {
+        val profile = GatewayProfile(
+            name = "仅切旁路由网关",
+            interfaceName = "wlan0",
+            keepCurrentIpv4 = true,
+            ipv4Gateway = "192.168.1.2",
+            ipv4Dns = "192.168.1.2",
+        )
+        val script = GatewayCommandBuilder.buildApplyScript(profile).getOrThrow()
+        assertFalse(script.contains("ip -4 addr flush"))
+        assertTrue(script.contains("ip -4 route replace default via '192.168.1.2'"))
+    }
+
+    @Test
+    fun commandBuilderRejectsShellInjection() {
+        val evil = GatewayProfile(
+            name = "Bad",
+            interfaceName = "wlan0; id",
+            ipv4Gateway = "192.168.1.1",
+        )
+        assertTrue(GatewayCommandBuilder.buildApplyScript(evil).isFailure)
+        assertTrue(GatewayCommandBuilder.buildRestoreDhcpScript("wlan0 && reboot").isFailure)
+    }
+
+    @Test
+    fun commandBuilderAddsHostRouteWhenGatewayOutsideSubnet() {
+        val profile = GatewayProfile(
+            name = "Cross Subnet",
+            interfaceName = "eth0",
+            keepCurrentIpv4 = false,
+            ipv4Address = "10.0.1.50",
+            ipv4Prefix = 24,
+            ipv4Gateway = "10.0.2.1",
+        )
+        val script = GatewayCommandBuilder.buildApplyScript(profile).getOrThrow()
+        assertTrue(script.contains("ip -4 route replace '10.0.2.1/32' dev \$IFACE scope link"))
+    }
+}

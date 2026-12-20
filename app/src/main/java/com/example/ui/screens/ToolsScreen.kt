@@ -1,0 +1,427 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.IpValidator
+import com.example.core.RootStatus
+import com.example.ui.MainUiState
+import com.example.ui.components.RootStatusBadge
+import com.example.ui.theme.ConsoleBackground
+import com.example.ui.theme.ConsoleText
+import com.example.ui.theme.MonoCodeStyle
+import com.example.ui.theme.MonoValueStyle
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusSuccess
+
+@Composable
+fun ToolsScreen(
+    state: MainUiState,
+    onCheckRoot: () -> Unit,
+    onRestoreDhcp: () -> Unit,
+    onPreviewDhcpScript: () -> Unit,
+    onPingTest: (String) -> Unit,
+    onDumpRoutes: () -> Unit,
+    onCopyText: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val active = state.activeSnapshot
+    var pingTarget by remember { mutableStateOf("") }
+    var cidrPrefix by remember { mutableStateOf("24") }
+    var subnetMask by remember { mutableStateOf("255.255.255.0") }
+
+    LaunchedEffect(active.ipv4Gateway, active.ipv6Gateway) {
+        if (pingTarget.isBlank()) {
+            pingTarget = active.ipv4Gateway.ifBlank { active.ipv6Gateway }
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Text(
+                text = stringResource(R.string.tools_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+
+        // Root status card
+        item {
+            ToolCard(
+                icon = Icons.Filled.AdminPanelSettings,
+                title = stringResource(R.string.tools_root_card_title),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    RootStatusBadge(status = state.rootStatus, onClick = onCheckRoot)
+                    FilledTonalButton(
+                        onClick = onCheckRoot,
+                        modifier = Modifier.testTag("tools_recheck_root_button"),
+                    ) {
+                        Text(stringResource(R.string.tools_check_root_btn))
+                    }
+                }
+                val hint = when (state.rootStatus) {
+                    RootStatus.CHECKING -> "正在调用 su 检测管理员权限…"
+                    RootStatus.GRANTED -> "已成功获取 uid=0 权限，可直接切换 iproute2 策略路由表与 ndc DNS。"
+                    RootStatus.DENIED_OR_MISSING -> "当前未检测到 Root 权限（常见于未解锁/未授权环境）。你仍可预览并复制生成的 Shell 脚本。"
+                }
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // DHCP recovery card
+        item {
+            ToolCard(
+                icon = Icons.Filled.Restore,
+                title = stringResource(R.string.tools_dhcp_card_title),
+            ) {
+                Text(
+                    text = stringResource(R.string.tools_dhcp_card_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onPreviewDhcpScript,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_preview_script))
+                    }
+                    Button(
+                        onClick = onRestoreDhcp,
+                        enabled = !state.isRestoringDhcp,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (state.isRestoringDhcp) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("重置 ${state.selectedInterfaceName}")
+                    }
+                }
+            }
+        }
+
+        // Gateway Connectivity test
+        item {
+            ToolCard(
+                icon = Icons.Filled.NetworkCheck,
+                title = stringResource(R.string.tools_ping_card_title),
+            ) {
+                OutlinedTextField(
+                    value = pingTarget,
+                    onValueChange = { pingTarget = it },
+                    label = { Text(stringResource(R.string.tools_ping_host_label)) },
+                    placeholder = { Text("192.168.1.1 或 fe80::1") },
+                    textStyle = MonoValueStyle,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tools_ping_input"),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (active.ipv4Gateway.isNotBlank()) {
+                        AssistChip(
+                            onClick = { pingTarget = active.ipv4Gateway },
+                            label = { Text("当前 v4 网关") },
+                        )
+                    }
+                    if (active.ipv6Gateway.isNotBlank()) {
+                        AssistChip(
+                            onClick = { pingTarget = active.ipv6Gateway },
+                            label = { Text("当前 v6 网关") },
+                        )
+                    }
+                    AssistChip(
+                        onClick = { pingTarget = "223.5.5.5" },
+                        label = { Text("223.5.5.5") },
+                    )
+                    AssistChip(
+                        onClick = { pingTarget = "1.1.1.1" },
+                        label = { Text("1.1.1.1") },
+                    )
+                }
+                Button(
+                    onClick = { onPingTest(pingTarget) },
+                    enabled = !state.isPinging && pingTarget.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tools_ping_button"),
+                ) {
+                    if (state.isPinging) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.tools_ping_testing))
+                    } else {
+                        Text(stringResource(R.string.tools_ping_btn))
+                    }
+                }
+                AnimatedVisibility(visible = state.pingResult != null) {
+                    state.pingResult?.let { res ->
+                        val color = if (res.success) StatusSuccess else StatusError
+                        Surface(
+                            color = color.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "${res.target} · ${if (res.success) "可达" else "不可达"}" +
+                                        (res.latencyMs?.let { " ($it ms)" } ?: ""),
+                                    style = MonoValueStyle,
+                                    color = color,
+                                )
+                                Text(
+                                    text = res.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // CIDR <-> Subnet mask converter
+        item {
+            ToolCard(
+                icon = Icons.Filled.Tune,
+                title = stringResource(R.string.tools_cidr_card_title),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = cidrPrefix,
+                        onValueChange = { input ->
+                            val digits = input.filter { it.isDigit() }.take(2)
+                            cidrPrefix = digits
+                            val num = digits.toIntOrNull()
+                            if (num != null && num in 1..32) {
+                                subnetMask = IpValidator.prefixToSubnetMask(num)
+                            }
+                        },
+                        label = { Text(stringResource(R.string.tools_cidr_prefix_label)) },
+                        prefix = { Text("/") },
+                        textStyle = MonoValueStyle,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.85f),
+                    )
+                    OutlinedTextField(
+                        value = subnetMask,
+                        onValueChange = { input ->
+                            subnetMask = input
+                            IpValidator.subnetMaskToPrefix(input)?.let { p ->
+                                cidrPrefix = p.toString()
+                            }
+                        },
+                        label = { Text(stringResource(R.string.tools_cidr_mask_label)) },
+                        textStyle = MonoValueStyle,
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                }
+            }
+        }
+
+        // Read-only route table dump
+        item {
+            ToolCard(
+                icon = Icons.Filled.Route,
+                title = stringResource(R.string.tools_route_dump_title),
+            ) {
+                Text(
+                    text = stringResource(R.string.tools_route_dump_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onDumpRoutes,
+                        enabled = !state.isDumpingRoutes,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dump_routes_button"),
+                    ) {
+                        if (state.isDumpingRoutes) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("${stringResource(R.string.tools_route_dump_btn)} (${state.selectedInterfaceName})")
+                    }
+                    if (state.routeDumpText.isNotBlank()) {
+                        IconButton(onClick = { onCopyText(state.routeDumpText) }) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = stringResource(R.string.action_copy),
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = state.routeDumpText.isNotBlank()) {
+                    Surface(
+                        color = ConsoleBackground,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 100.dp, max = 300.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = state.routeDumpText,
+                                style = MonoCodeStyle,
+                                color = ConsoleText,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Usage notes
+        item {
+            ToolCard(
+                icon = Icons.Filled.Info,
+                title = stringResource(R.string.tools_note_title),
+            ) {
+                Text(
+                    text = stringResource(R.string.tools_note_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            content()
+        }
+    }
+}

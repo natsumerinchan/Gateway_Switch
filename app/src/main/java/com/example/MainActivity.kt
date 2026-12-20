@@ -1,0 +1,327 @@
+package com.example
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.AppTab
+import com.example.ui.MainUiState
+import com.example.ui.MainViewModel
+import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.NoRootWarningDialog
+import com.example.ui.components.ScriptPreviewDialog
+import com.example.ui.screens.LogsScreen
+import com.example.ui.screens.ProfileEditorScreen
+import com.example.ui.screens.SwitchboardScreen
+import com.example.ui.screens.ToolsScreen
+import com.example.ui.theme.GatewaySwitchTheme
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            GatewaySwitchTheme {
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
+                val snackbarHostState = remember { SnackbarHostState() }
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+
+                LaunchedEffect(Unit) {
+                    viewModel.toastMessage.collect { msg ->
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                }
+
+                val copyText: (String) -> Unit = { text ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("gateway_script", text))
+                    scope.launch {
+                        snackbarHostState.showSnackbar(context.getString(R.string.msg_copied))
+                    }
+                }
+
+                GatewaySwitchApp(
+                    state = state,
+                    snackbarHostState = snackbarHostState,
+                    viewModel = viewModel,
+                    onCopyText = copyText,
+                )
+            }
+        }
+    }
+}
+
+private data class NavDestination(
+    val tab: AppTab,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String,
+)
+
+private val NAV_DESTINATIONS = listOf(
+    NavDestination(
+        tab = AppTab.SWITCHBOARD,
+        labelRes = R.string.nav_switchboard,
+        selectedIcon = Icons.Filled.Router,
+        unselectedIcon = Icons.Outlined.Router,
+        testTag = "nav_switchboard",
+    ),
+    NavDestination(
+        tab = AppTab.LOGS,
+        labelRes = R.string.nav_logs,
+        selectedIcon = Icons.Filled.History,
+        unselectedIcon = Icons.Outlined.History,
+        testTag = "nav_logs",
+    ),
+    NavDestination(
+        tab = AppTab.TOOLS,
+        labelRes = R.string.nav_tools,
+        selectedIcon = Icons.Filled.Build,
+        unselectedIcon = Icons.Outlined.Build,
+        testTag = "nav_tools",
+    ),
+)
+
+@Composable
+private fun GatewaySwitchApp(
+    state: MainUiState,
+    snackbarHostState: SnackbarHostState,
+    viewModel: MainViewModel,
+    onCopyText: (String) -> Unit,
+) {
+    val editingProfile = state.editingProfile
+    if (editingProfile != null) {
+        ProfileEditorScreen(
+            initial = editingProfile,
+            availableInterfaces = state.interfaces,
+            currentSnapshot = state.activeSnapshot,
+            onSave = viewModel::saveProfile,
+            onPreviewScript = viewModel::previewProfileScript,
+            onCancel = viewModel::closeEditor,
+        )
+    } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 720.dp
+
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                floatingActionButton = {
+                    if (state.currentTab == AppTab.SWITCHBOARD) {
+                        FloatingActionButton(
+                            onClick = { viewModel.openNewProfileEditor(fromCurrentNetwork = false) },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("fab_new_profile"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = stringResource(R.string.action_new_profile),
+                            )
+                        }
+                    }
+                },
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            windowInsets = WindowInsets.navigationBars,
+                        ) {
+                            NAV_DESTINATIONS.forEach { dest ->
+                                val selected = state.currentTab == dest.tab
+                                val label = stringResource(dest.labelRes)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(dest.tab) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = label,
+                                        )
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag(dest.testTag),
+                                )
+                            }
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    if (useRail) {
+                        NavigationRail(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .windowInsetsPadding(WindowInsets.navigationBars),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                        ) {
+                            Spacer(Modifier.height(16.dp))
+                            NAV_DESTINATIONS.forEach { dest ->
+                                val selected = state.currentTab == dest.tab
+                                val label = stringResource(dest.labelRes)
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(dest.tab) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = label,
+                                        )
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag(dest.testTag),
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        val contentModifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 760.dp)
+
+                        when (state.currentTab) {
+                            AppTab.SWITCHBOARD -> SwitchboardScreen(
+                                state = state,
+                                onCheckRoot = viewModel::checkRootAndRefresh,
+                                onRefreshNetwork = { viewModel.refreshNetwork() },
+                                onSelectInterface = viewModel::selectInterface,
+                                onSaveCurrentAsProfile = { viewModel.openNewProfileEditor(fromCurrentNetwork = true) },
+                                onCreateNewProfile = { viewModel.openNewProfileEditor(fromCurrentNetwork = false) },
+                                onRestoreDhcp = viewModel::requestRestoreDhcp,
+                                onApplyProfile = viewModel::applyProfile,
+                                onEditProfile = viewModel::openEditProfileEditor,
+                                onDuplicateProfile = viewModel::duplicateProfile,
+                                onDeleteProfile = viewModel::requestDeleteProfile,
+                                onPreviewScript = viewModel::previewProfileScript,
+                                modifier = contentModifier,
+                            )
+
+                            AppTab.LOGS -> LogsScreen(
+                                logs = state.logs,
+                                onCopyText = onCopyText,
+                                onClearLogs = viewModel::clearLogs,
+                                modifier = contentModifier,
+                            )
+
+                            AppTab.TOOLS -> ToolsScreen(
+                                state = state,
+                                onCheckRoot = viewModel::checkRootAndRefresh,
+                                onRestoreDhcp = viewModel::requestRestoreDhcp,
+                                onPreviewDhcpScript = viewModel::previewDhcpScript,
+                                onPingTest = viewModel::testGatewayConnectivity,
+                                onDumpRoutes = viewModel::dumpSystemRoutes,
+                                onCopyText = onCopyText,
+                                modifier = contentModifier,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Shared dialogs (available both from main tabs and profile editor)
+    state.scriptPreview?.let { preview ->
+        ScriptPreviewDialog(
+            title = preview.title,
+            script = preview.script,
+            onCopy = { onCopyText(preview.script) },
+            onDismiss = viewModel::dismissScriptPreview,
+        )
+    }
+
+    state.pendingDeleteProfile?.let { target ->
+        ConfirmActionDialog(
+            title = stringResource(R.string.dialog_delete_title),
+            message = stringResource(R.string.dialog_delete_message, target.name),
+            confirmText = stringResource(R.string.action_delete),
+            isDestructive = true,
+            onConfirm = viewModel::confirmDeleteProfile,
+            onDismiss = viewModel::dismissDeleteDialog,
+        )
+    }
+
+    if (state.showDhcpConfirmDialog) {
+        ConfirmActionDialog(
+            title = stringResource(R.string.dialog_dhcp_title),
+            message = stringResource(R.string.dialog_dhcp_message, state.selectedInterfaceName),
+            confirmText = stringResource(R.string.action_confirm),
+            onConfirm = viewModel::confirmRestoreDhcp,
+            onDismiss = viewModel::dismissDhcpDialog,
+        )
+    }
+
+    if (state.showNoRootDialog) {
+        NoRootWarningDialog(
+            onRecheck = viewModel::checkRootAndRefresh,
+            onDismiss = viewModel::dismissNoRootDialog,
+        )
+    }
+}
