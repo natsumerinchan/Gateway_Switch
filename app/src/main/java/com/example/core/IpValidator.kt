@@ -99,7 +99,34 @@ object IpValidator {
         return tokens to invalid
     }
 
-    fun stripZoneId(ipv6: String): String = ipv6.trim().substringBefore("%")
+    fun stripZoneId(ipv6: String): String = unwrapIpv6Brackets(ipv6).substringBefore("%")
+
+    /**
+     * Strips surrounding URI brackets (e.g. `[fe80::1]` -> `fe80::1`) when users paste bracketed IPv6 literals.
+     */
+    fun unwrapIpv6Brackets(input: String): String {
+        val trimmed = input.trim()
+        return if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.contains(":")) {
+            trimmed.substring(1, trimmed.length - 1).trim()
+        } else {
+            trimmed
+        }
+    }
+
+    /**
+     * Returns true when [ip] is an IPv6 link-local address (`fe80::/10`), which requires a scope/interface on Linux/Android.
+     */
+    fun isLinkLocalIpv6(ip: String): Boolean {
+        val clean = unwrapIpv6Brackets(ip)
+        if (!isValidIpv6(clean)) return false
+        val addrPart = clean.substringBefore("%")
+        return try {
+            val parsed = parseNumericIp(addrPart)
+            parsed is Inet6Address && parsed.isLinkLocalAddress
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun prefixToSubnetMask(prefix: Int): String {
         if (prefix !in 0..32) return "255.255.255.0"

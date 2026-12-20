@@ -649,7 +649,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             ephemeral.update { it.copy(isPinging = true, pingResult = null) }
             val hasRoot = ephemeral.value.rootStatus == RootStatus.GRANTED
-            val res = inspector.testConnectivity(target, hasRoot)
+            val res = inspector.testConnectivity(
+                target = target,
+                hasRoot = hasRoot,
+                interfaceName = uiState.value.activeSnapshot.interfaceName,
+            )
             ephemeral.update { it.copy(isPinging = false, pingResult = res) }
         }
     }
@@ -671,7 +675,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             ephemeral.update { it.copy(isRunningTraceroute = true, tracerouteResult = null) }
             val hasRoot = ephemeral.value.rootStatus == RootStatus.GRANTED
-            val res = inspector.runTraceroute(target, maxHops, ipMode, hasRoot)
+            val res = inspector.runTraceroute(
+                target = target,
+                maxHops = maxHops,
+                ipMode = ipMode,
+                hasRoot = hasRoot,
+                interfaceName = uiState.value.activeSnapshot.interfaceName,
+            )
             ephemeral.update { it.copy(isRunningTraceroute = false, tracerouteResult = res) }
         }
     }

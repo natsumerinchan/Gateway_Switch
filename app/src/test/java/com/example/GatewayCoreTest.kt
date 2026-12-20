@@ -405,4 +405,37 @@ class GatewayCoreTest {
         assertTrue(bootScript.contains("TARGET_IFACES='wlan0 enx00e04c680123'"))
         assertTrue(bootScript.contains("break 2"))
     }
+
+    @Test
+    fun linkLocalIpv6PingAndTracerouteScope() {
+        assertEquals("fe80::1", IpValidator.unwrapIpv6Brackets("[fe80::1]"))
+        assertEquals("fe80::1%wlan0", IpValidator.unwrapIpv6Brackets(" [fe80::1%wlan0] "))
+        assertTrue(IpValidator.isLinkLocalIpv6("fe80::1"))
+        assertTrue(IpValidator.isLinkLocalIpv6("[fe80::1]"))
+        assertTrue(IpValidator.isLinkLocalIpv6("fe80::1%wlan0"))
+        assertFalse(IpValidator.isLinkLocalIpv6("2400:3200::1"))
+
+        val pingScoped = GatewayCommandBuilder.buildPingScript("fe80::1", isIpv6 = true, interfaceName = "wlan0").getOrThrow()
+        assertTrue(pingScoped.contains("ping6 -c 2 -W 2 'fe80::1%wlan0'"))
+        assertTrue(pingScoped.contains("ping6 -c 2 -W 2 -I 'wlan0' 'fe80::1'"))
+
+        val pingBracketed = GatewayCommandBuilder.buildPingScript("[fe80::1]", isIpv6 = true, interfaceName = "enx00e04c680123").getOrThrow()
+        assertTrue(pingBracketed.contains("ping6 -c 2 -W 2 'fe80::1%enx00e04c680123'"))
+        assertFalse(pingBracketed.contains("[fe80::1]"))
+
+        val pingNoIface = GatewayCommandBuilder.buildPingScript("fe80::1", isIpv6 = true, interfaceName = null)
+        assertTrue(pingNoIface.isFailure)
+
+        val pingGlobal = GatewayCommandBuilder.buildPingScript("[2400:3200::1]", isIpv6 = true, interfaceName = "wlan0").getOrThrow()
+        assertEquals("ping6 -c 2 -W 2 '2400:3200::1'", pingGlobal)
+
+        val trScoped = GatewayCommandBuilder.buildTracerouteScript(
+            target = "[fe80::1]",
+            maxHops = 8,
+            ipMode = TracerouteIpMode.IPV6,
+            interfaceName = "wlan0",
+        ).getOrThrow()
+        assertTrue(trScoped.contains("'fe80::1%wlan0'"))
+        assertTrue(trScoped.contains("-I 'wlan0'"))
+    }
 }

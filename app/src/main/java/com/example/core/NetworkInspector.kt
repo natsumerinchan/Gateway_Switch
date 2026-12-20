@@ -352,17 +352,33 @@ class NetworkInspector(
         }
     }
 
-    suspend fun testConnectivity(target: String, hasRoot: Boolean): PingResult =
+    suspend fun testConnectivity(
+        target: String,
+        hasRoot: Boolean,
+        interfaceName: String? = null,
+    ): PingResult =
         withContext(Dispatchers.IO) {
-            val clean = target.trim()
+            val clean = IpValidator.unwrapIpv6Brackets(target)
             val isV6 = IpValidator.isValidIpv6(clean)
             val isV4 = IpValidator.isValidIpv4(clean)
             if (!isV4 && !isV6) {
                 return@withContext PingResult(clean, false, "无效的 IPv4/IPv6 地址")
             }
 
+            val isLinkLocalV6 = isV6 && IpValidator.isLinkLocalIpv6(clean)
+            val explicitZone = if (isV6) clean.substringAfter("%", "").takeIf { it.isNotEmpty() } else null
+            val scopeIface = explicitZone
+                ?: interfaceName?.trim()?.takeIf {
+                    IpValidator.isValidInterfaceName(it) && !GatewayCommandBuilder.isAutoInterface(it)
+                }
+            val displayTarget = if (isLinkLocalV6 && explicitZone == null && scopeIface != null) {
+                "$clean%$scopeIface"
+            } else {
+                clean
+            }
+
             if (hasRoot) {
-                val cmdResult = GatewayCommandBuilder.buildPingScript(clean, isV6)
+                val cmdResult = GatewayCommandBuilder.buildPingScript(clean, isV6, scopeIface)
                 if (cmdResult.isSuccess) {
                     val shell = rootShell.execute(cmdResult.getOrThrow(), timeoutSeconds = 8)
                     val rttMatch = Regex("""time=([0-9.]+)\s*ms""").find(shell.stdout)
@@ -373,24 +389,41 @@ class NetworkInspector(
                     } else {
                         shell.stderr.ifBlank { shell.stdout.ifBlank { "目标不可达" } }
                     }
-                    return@withContext PingResult(clean, shell.isSuccess, summary, latency)
+                    return@withContext PingResult(displayTarget, shell.isSuccess, summary, latency)
+                } else {
+                    return@withContext PingResult(
+                        displayTarget,
+                        false,
+                        cmdResult.exceptionOrNull()?.message ?: "目标参数无效",
+                    )
                 }
             }
 
-            // Unprivileged fallback via InetAddress.isReachable
+            // Unprivileged fallback via InetAddress.isReachable (attach scope_id for link-local IPv6)
             val start = System.currentTimeMillis()
             try {
-                val addr = InetAddress.getByName(clean)
+                val addr = if (isLinkLocalV6 && scopeIface != null) {
+                    val bareAddr = clean.substringBefore("%")
+                    val nif = NetworkInterface.getByName(scopeIface)
+                    val raw = InetAddress.getByName(bareAddr)
+                    if (nif != null && raw is Inet6Address) {
+                        Inet6Address.getByAddress(bareAddr, raw.address, nif)
+                    } else {
+                        InetAddress.getByName(displayTarget)
+                    }
+                } else {
+                    InetAddress.getByName(displayTarget)
+                }
                 val reachable = addr.isReachable(3000)
                 val elapsed = System.currentTimeMillis() - start
                 PingResult(
-                    target = clean,
+                    target = displayTarget,
                     success = reachable,
                     summary = if (reachable) "可达（Java Reachable 检测）" else "超时或不可达（可能禁用 ICMP/TCP Echo）",
                     latencyMs = if (reachable) elapsed else null,
                 )
             } catch (e: Exception) {
-                PingResult(clean, false, e.message ?: "检测失败")
+                PingResult(displayTarget, false, e.message ?: "检测失败")
             }
         }
 
@@ -519,9 +552,15 @@ class NetworkInspector(
         maxHops: Int,
         ipMode: TracerouteIpMode,
         hasRoot: Boolean,
+        interfaceName: String? = null,
     ): DiagnosticResult = withContext(Dispatchers.IO) {
-        val cleanTarget = target.trim()
-        val scriptRes = GatewayCommandBuilder.buildTracerouteScript(cleanTarget, maxHops, ipMode)
+        val cleanTarget = IpValidator.unwrapIpv6Brackets(target)
+        val scriptRes = GatewayCommandBuilder.buildTracerouteScript(
+            target = cleanTarget,
+            maxHops = maxHops,
+            ipMode = ipMode,
+            interfaceName = interfaceName,
+        )
         if (scriptRes.isFailure) {
             return@withContext DiagnosticResult(
                 target = cleanTarget,

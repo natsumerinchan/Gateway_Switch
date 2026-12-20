@@ -566,14 +566,44 @@ object GatewayCommandBuilder {
         """.trimIndent()
     }
 
-    fun buildPingScript(target: String, isIpv6: Boolean): Result<String> {
-        val clean = target.trim()
+    fun buildPingScript(
+        target: String,
+        isIpv6: Boolean,
+        interfaceName: String? = null,
+    ): Result<String> {
+        val clean = IpValidator.unwrapIpv6Brackets(target)
         val valid = if (isIpv6) IpValidator.isValidIpv6(clean) else IpValidator.isValidIpv4(clean)
         if (!valid) {
             return Result.failure(IllegalArgumentException("目标 IP 格式无效：$clean"))
         }
-        val cmd = if (isIpv6) "ping6 -c 2 -W 2 '$clean'" else "ping -c 2 -W 2 '$clean'"
-        return Result.success(cmd)
+        if (!isIpv6) {
+            return Result.success("ping -c 2 -W 2 '$clean'")
+        }
+        val bareAddr = clean.substringBefore("%")
+        val explicitZone = clean.substringAfter("%", "").takeIf { it.isNotEmpty() }
+        val fallbackIface = explicitZone
+            ?: interfaceName?.trim()?.takeIf { IpValidator.isValidInterfaceName(it) && !isAutoInterface(it) }
+        val isLinkLocal = IpValidator.isLinkLocalIpv6(clean)
+        if (!isLinkLocal) {
+            return Result.success("ping6 -c 2 -W 2 '$clean'")
+        }
+        if (fallbackIface == null) {
+            return Result.failure(IllegalArgumentException("IPv6 链路本地地址 ($bareAddr) 需要指定网卡接口（例如 $bareAddr%wlan0）"))
+        }
+        val scoped = "$bareAddr%$fallbackIface"
+        val script = """
+            OUT="${'$'}(ping6 -c 2 -W 2 '$scoped' 2>&1)"
+            RC=${'$'}?
+            case "${'$'}OUT" in
+              *"Invalid argument"*|*"invalid argument"*|*"unknown host"*|*"bad address"*)
+                OUT="${'$'}(ping6 -c 2 -W 2 -I '$fallbackIface' '$bareAddr' 2>&1)"
+                RC=${'$'}?
+                ;;
+            esac
+            printf '%s\n' "${'$'}OUT"
+            exit ${'$'}RC
+        """.trimIndent()
+        return Result.success(script)
     }
 
     /**
@@ -806,13 +836,14 @@ object GatewayCommandBuilder {
         target: String,
         maxHops: Int = 15,
         ipMode: TracerouteIpMode = TracerouteIpMode.AUTO,
+        interfaceName: String? = null,
     ): Result<String> {
-        val cleanTarget = target.trim()
-        if (!IpValidator.isValidHostnameOrIp(cleanTarget)) {
-            return Result.failure(IllegalArgumentException("目标域名或 IP 格式无效：$cleanTarget"))
+        val rawTarget = IpValidator.unwrapIpv6Brackets(target)
+        if (!IpValidator.isValidHostnameOrIp(rawTarget)) {
+            return Result.failure(IllegalArgumentException("目标域名或 IP 格式无效：$rawTarget"))
         }
-        val targetIsV4Literal = IpValidator.isValidIpv4(cleanTarget)
-        val targetIsV6Literal = IpValidator.isValidIpv6(cleanTarget)
+        val targetIsV4Literal = IpValidator.isValidIpv4(rawTarget)
+        val targetIsV6Literal = IpValidator.isValidIpv6(rawTarget)
         if (ipMode == TracerouteIpMode.IPV4 && targetIsV6Literal) {
             return Result.failure(IllegalArgumentException("当前已选 IPv4 模式，请输入域名或 IPv4 地址"))
         }
@@ -825,10 +856,22 @@ object GatewayCommandBuilder {
             TracerouteIpMode.IPV4 -> false
             TracerouteIpMode.AUTO -> targetIsV6Literal
         }
+        val validIface = interfaceName?.trim()?.takeIf { IpValidator.isValidInterfaceName(it) && !isAutoInterface(it) }
+        val cleanTarget = if (isV6 && IpValidator.isLinkLocalIpv6(rawTarget) && !rawTarget.contains("%") && validIface != null) {
+            "$rawTarget%$validIface"
+        } else {
+            rawTarget
+        }
         val modeTag = if (isV6) "IPv6" else "IPv4"
         val trCmd = if (isV6) "traceroute6" else "traceroute"
         val pingCmd = if (isV6) "ping6" else "ping"
         val familyFlag = if (isV6) "-6" else "-4"
+        val pingIfaceFlag = if (isV6 && IpValidator.isLinkLocalIpv6(rawTarget) && validIface != null && !rawTarget.contains("%")) {
+            "-I '$validIface' "
+        } else {
+            ""
+        }
+        val barePingTarget = if (pingIfaceFlag.isNotEmpty()) rawTarget else cleanTarget
         val script = """
             export PATH="/system/bin:/system/xbin:/vendor/bin:${'$'}PATH"
             if command -v $trCmd >/dev/null 2>&1; then
@@ -853,6 +896,14 @@ object GatewayCommandBuilder {
             while [ "${'$'}TTL" -le $hops ]; do
               OUT="${'$'}($pingCmd -n -c 1 -W 1 -t "${'$'}TTL" '$cleanTarget' 2>&1)"
               RC=${'$'}?
+              case "${'$'}OUT" in
+                *"Invalid argument"*|*"invalid argument"*|*"unknown host"*|*"bad address"*)
+                  if [ -n "$pingIfaceFlag" ]; then
+                    OUT="${'$'}($pingCmd $pingIfaceFlag-n -c 1 -W 1 -t "${'$'}TTL" '$barePingTarget' 2>&1)"
+                    RC=${'$'}?
+                  fi
+                  ;;
+              esac
               HOP_IP="${'$'}(printf '%s\n' "${'$'}OUT" | awk '
                 /^[Ff]rom / { ip=${'$'}2; sub(/:.*/, "", ip); print ip; exit }
                 /bytes from / { for(i=1;i<=NF;i++) if(${'$'}i=="from") { ip=${'$'}(i+1); sub(/:.*/, "", ip); print ip; exit } }
