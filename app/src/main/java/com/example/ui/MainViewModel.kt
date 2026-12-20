@@ -32,6 +32,7 @@ enum class AppTab {
     SWITCHBOARD,
     LOGS,
     TOOLS,
+    ABOUT,
 }
 
 data class ScriptPreviewState(

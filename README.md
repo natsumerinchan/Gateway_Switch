@@ -110,3 +110,10 @@ app/src/main/java/com/example/
     ├── screens/                  # 切换台、方案编辑器、日志、工具页
     └── theme/                    # Material 3 主题、字体与配色
 ```
+
+---
+
+## 开源许可证
+
+本项目基于 [MIT License](LICENSE) 开源。
+

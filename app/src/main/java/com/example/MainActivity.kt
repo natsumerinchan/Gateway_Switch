@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +59,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.NoRootWarningDialog
 import com.example.ui.components.ScriptPreviewDialog
+import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.ProfileEditorScreen
 import com.example.ui.screens.SwitchboardScreen
@@ -132,6 +135,13 @@ private val NAV_DESTINATIONS = listOf(
         selectedIcon = Icons.Filled.Build,
         unselectedIcon = Icons.Outlined.Build,
         testTag = "nav_tools",
+    ),
+    NavDestination(
+        tab = AppTab.ABOUT,
+        labelRes = R.string.nav_about,
+        selectedIcon = Icons.Filled.Info,
+        unselectedIcon = Icons.Outlined.Info,
+        testTag = "nav_about",
     ),
 )
 
@@ -266,6 +276,11 @@ private fun GatewaySwitchApp(
                                 onRunNslookup = viewModel::runNslookup,
                                 onRunTraceroute = viewModel::runTraceroute,
                                 onDumpRoutes = viewModel::dumpSystemRoutes,
+                                onCopyText = onCopyText,
+                                modifier = contentModifier,
+                            )
+
+                            AppTab.ABOUT -> AboutScreen(
                                 onCopyText = onCopyText,
                                 modifier = contentModifier,
                             )

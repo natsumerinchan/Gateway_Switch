@@ -6,6 +6,7 @@
     <string name="nav_switchboard">切换面板</string>
     <string name="nav_logs">日志</string>
     <string name="nav_tools">工具</string>
+    <string name="nav_about">关于</string>
 
     <!-- Root status -->
     <string name="root_checking">检测 Root</string>
@@ -147,4 +148,26 @@
     <string name="tools_route_dump_btn">读取路由表</string>
     <string name="tools_note_title">使用说明</string>
     <string name="tools_note_body">1. 本工具通过 su 调用 iproute2 与 Android ndc/netd 接口动态修改指定网卡的 IPv4/IPv6 路由表与 DNS，兼容策略路由。\n2. Android 系统重启 Wi-Fi 或重新连接热点后会由 DHCP 重新下发配置，建议将常用配置保存为方案随时一键切换。\n3. 所有输入地址均经过严格格式校验，防止非法命令注入。</string>
+
+    <!-- About -->
+    <string name="about_title">关于</string>
+    <string name="about_license_badge">MIT License</string>
+    <string name="about_intro_title">应用简介</string>
+    <string name="about_intro_body">「网关切换器」是一款面向已 Root Android 设备的开源局域网路由控制工具，适合在旁路由（如 OpenWrt）与主路由之间快速切换网关、IPv4/IPv6 路由和 DNS 配置。</string>
+    <string name="about_feature_switch_title">多网卡与方案一键切换</string>
+    <string name="about_feature_switch_desc">支持 auto 共用模式及多网卡勾选，兼容任意网卡命名，严格校验所有输入防止命令注入。</string>
+    <string name="about_feature_inspect_title">内核态观测与双栈诊断</string>
+    <string name="about_feature_inspect_desc">实时读取内核路由与全部 IPv6 地址（公网、临时、ULA、链路本地），内置 ping / nslookup / traceroute / 路由表查看。</string>
+    <string name="about_feature_boot_title">开机自启与一键恢复 DHCP</string>
+    <string name="about_feature_boot_desc">支持生成 Magisk / KernelSU / APatch service.d 脚本，恢复 DHCP 时自动清理 DNS NAT 规则与开机脚本。</string>
+    <string name="about_feature_logs_title">完整执行审计</string>
+    <string name="about_feature_logs_desc">本地记录每次切换与重置的脚本、输出、退出码与耗时，界面内容均可长按自由复制。</string>
+    <string name="about_repo_title">开源项目地址</string>
+    <string name="about_repo_desc">欢迎前往 GitHub 查看源码、提交 Issue 或参与改进。</string>
+    <string name="about_open_github">打开 GitHub</string>
+    <string name="about_copy_link">复制链接</string>
+    <string name="about_open_browser_failed">未找到可用的浏览器应用</string>
+    <string name="about_license_title">开源许可证 (MIT)</string>
+    <string name="about_license_summary">本项目遵循 MIT 许可证开源，在保留版权声明与许可声明的前提下，可自由使用、复制、修改与分发。</string>
+    <string name="about_tech_footer">Kotlin · Jetpack Compose · Material 3 · Room</string>
 </resources>
