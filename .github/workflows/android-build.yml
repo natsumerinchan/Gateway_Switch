@@ -53,6 +53,33 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Cache Robolectric SDK jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-16-13921718-i7
+
+      - name: Pre-fetch Robolectric SDK jar with retries
+        run: |
+          VER="16-robolectric-13921718-i7"
+          DEST="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$VER"
+          BASE="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$VER"
+          mkdir -p "$DEST"
+          for FILE in \
+            "android-all-instrumented-$VER.pom" \
+            "android-all-instrumented-$VER.pom.sha512" \
+            "android-all-instrumented-$VER.jar" \
+            "android-all-instrumented-$VER.jar.sha512"; do
+            if [ ! -s "$DEST/$FILE" ]; then
+              echo "Downloading $FILE..."
+              curl --fail --silent --show-error --location \
+                --retry 5 --retry-all-errors --retry-delay 5 --max-time 300 \
+                -o "$DEST/$FILE.tmp" "$BASE/$FILE" \
+                && mv "$DEST/$FILE.tmp" "$DEST/$FILE" \
+                || rm -f "$DEST/$FILE.tmp"
+            fi
+          done
+
       - name: Ensure debug.keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
@@ -69,12 +96,19 @@ jobs:
 
       - name: Run unit tests
         run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew :app:testDebugUnitTest --stacktrace
-          else
-            gradle :app:testDebugUnitTest --stacktrace
-          fi
+          run_tests() {
+            if [ -f ./gradlew ]; then
+              chmod +x ./gradlew
+              ./gradlew :app:testDebugUnitTest --stacktrace
+            else
+              gradle :app:testDebugUnitTest --stacktrace
+            fi
+          }
+          run_tests || {
+            echo "::warning::Unit tests failed once (possible transient Robolectric download error); retrying..."
+            sleep 5
+            run_tests
+          }
 
       - name: Build Debug APK
         run: |
