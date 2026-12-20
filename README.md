@@ -2,7 +2,7 @@
 
 一个基于 **Kotlin + Jetpack Compose + Material 3** 的 Android Root 局域网网关切换工具。支持一键切换指定网卡（如 `wlan0`、`eth0`）的 IPv4 地址、IPv4 网关、IPv4 DNS 以及 IPv6 网关、IPv6 DNS，支持多套配置方案管理、执行日志审计、开机自启脚本（`/data/adb/service.d/`）以及常用网络诊断工具。
 
-![](public/assets/aistudio/Screenshot_2026-12-20-23-33-56-62_68f85388_95ef967d.jpg)
+![](public/assets/aistudio/IMG_20261221_002313_0f1f070a.jpg)
 
 ---
 

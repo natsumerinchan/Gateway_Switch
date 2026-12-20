@@ -608,7 +608,7 @@ private fun Ipv6AddressesSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     addresses.forEachIndexed { index, info ->
@@ -646,12 +646,17 @@ private fun Ipv6AddressesSection(
                             }
                             Text(
                                 text = "${info.address}/${info.prefixLength}",
-                                style = MonoValueStyle.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                style = MonoValueStyle.copy(
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.5.sp,
+                                    letterSpacing = (-0.25).sp,
+                                ),
                                 color = if (info.isDeprecated) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
                                 },
+                                maxLines = 2,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
