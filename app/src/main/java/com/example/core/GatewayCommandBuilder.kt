@@ -11,6 +11,10 @@ package com.example.core
 object GatewayCommandBuilder {
 
     const val NAT_CHAIN_NAME = "GWSW_DNS"
+    const val SERVICE_D_DIR = "/data/adb/service.d"
+    const val SERVICE_D_SCRIPT_PATH = "/data/adb/service.d/99-gateway-switch.sh"
+    const val SERVICE_D_LOG_PATH = "/data/adb/gateway-switch.log"
+    private const val HEREDOC_EOF = "__GWSW_SERVICE_D_EOF__"
 
     fun buildApplyScript(
         profile: GatewayProfile,
@@ -234,6 +238,11 @@ object GatewayCommandBuilder {
             appendLine("  ip6tables -t nat -X $NAT_CHAIN_NAME 2>/dev/null || true")
             appendLine("fi")
             appendLine("echo \"[OK] 已清理 DNS NAT 重定向规则\"")
+            appendLine("# 1.5 移除开机自动应用脚本（如存在），防止重启后再次覆盖 DHCP")
+            appendLine("if [ -f '$SERVICE_D_SCRIPT_PATH' ]; then")
+            appendLine("  rm -f '$SERVICE_D_SCRIPT_PATH'")
+            appendLine("  echo \"[OK] 已移除开机脚本: $SERVICE_D_SCRIPT_PATH\"")
+            appendLine("fi")
             if (isWifi) {
                 appendLine("# 2. 重启 Wi-Fi 以重新触发 DHCP 自动获取")
                 appendLine("svc wifi disable")
@@ -295,5 +304,142 @@ object GatewayCommandBuilder {
         }
         val cmd = if (isIpv6) "ping6 -c 2 -W 2 '$clean'" else "ping -c 2 -W 2 '$clean'"
         return Result.success(cmd)
+    }
+
+    /**
+     * Builds a self-contained Magisk / KernelSU / APatch `service.d` boot script.
+     * Execution runs inside a background subshell so boot completion is never blocked.
+     * `knownNetId` is intentionally omitted so Android's freshly assigned post-boot netId is detected dynamically.
+     */
+    fun buildServiceDBootScript(
+        profile: GatewayProfile,
+        delaySeconds: Int,
+        existingIpv4Dns: List<String> = emptyList(),
+        existingIpv6Dns: List<String> = emptyList(),
+    ): Result<String> {
+        val applyResult = buildApplyScript(
+            profile = profile,
+            knownNetId = null,
+            existingIpv4Dns = existingIpv4Dns,
+            existingIpv6Dns = existingIpv6Dns,
+        )
+        if (applyResult.isFailure) return applyResult
+
+        val safeDelay = delaySeconds.coerceIn(5, 120)
+        val safeNameComment = profile.name.replace("\n", " ").replace("\r", " ")
+        val safeNameSingleQuoted = safeNameComment.replace("'", "'\"'\"'")
+        val iface = profile.interfaceName.trim()
+        val applyBody = applyResult.getOrThrow()
+            .lineSequence()
+            .filterNot { it == "#!/system/bin/sh" }
+            .joinToString("\n")
+
+        val script = buildString {
+            appendLine("#!/system/bin/sh")
+            appendLine("# 由「网关切换」自动生成，供 Magisk / KernelSU / APatch service.d 开机执行")
+            appendLine("# 方案: $safeNameComment | 接口: $iface | 延迟: ${safeDelay}s")
+            appendLine("LOG_FILE='$SERVICE_D_LOG_PATH'")
+            appendLine("TARGET_IFACE='$iface'")
+            appendLine("BOOT_DELAY=$safeDelay")
+            appendLine("")
+            appendLine("(")
+            appendLine("  printf '=== [%s] 开机自动应用开始: %s ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" '$safeNameSingleQuoted'")
+            appendLine("  # 1. 等待系统开机完成")
+            appendLine("  WAIT_BOOT=0")
+            appendLine("  while [ \"\$(getprop sys.boot_completed)\" != \"1\" ] && [ \"\$WAIT_BOOT\" -lt 120 ]; do")
+            appendLine("    sleep 2")
+            appendLine("    WAIT_BOOT=\$((WAIT_BOOT + 2))")
+            appendLine("  done")
+            appendLine("  # 2. 按用户设置延迟等待网络栈稳定")
+            appendLine("  sleep \"\$BOOT_DELAY\"")
+            appendLine("  # 3. 轮询等待目标网卡出现并 UP（最多 30 秒）")
+            appendLine("  WAIT_IF=0")
+            appendLine("  while [ \"\$WAIT_IF\" -lt 30 ]; do")
+            appendLine("    if ip link show dev \"\$TARGET_IFACE\" 2>/dev/null | grep -q 'UP'; then")
+            appendLine("      break")
+            appendLine("    fi")
+            appendLine("    sleep 2")
+            appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
+            appendLine("  done")
+            appendLine("  # 4. 简要等待 Android netd 创建策略路由表（最多 10 秒）")
+            appendLine("  WAIT_TBL=0")
+            appendLine("  while [ \"\$WAIT_TBL\" -lt 10 ]; do")
+            appendLine("    if ip rule show 2>/dev/null | grep -qE \"oif \$TARGET_IFACE( |\$)|lookup \$TARGET_IFACE( |\$)\"; then")
+            appendLine("      break")
+            appendLine("    fi")
+            appendLine("    sleep 2")
+            appendLine("    WAIT_TBL=\$((WAIT_TBL + 2))")
+            appendLine("  done")
+            appendLine("  # 5. 在独立子 Shell 中执行方案切换（确保即使出错也能记录退出码）")
+            appendLine("  (")
+            appendLine(applyBody)
+            appendLine("  )")
+            appendLine("  RC=\$?")
+            appendLine("  printf '=== [%s] 执行结束 (rc=%s) ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" \"\$RC\"")
+            appendLine(") >\"\$LOG_FILE\" 2>&1 &")
+        }.trimEnd()
+
+        return Result.success(script)
+    }
+
+    fun buildInstallServiceDScript(bootScript: String): Result<String> {
+        if (bootScript.contains(HEREDOC_EOF)) {
+            return Result.failure(IllegalArgumentException("脚本内容包含保留分隔符，已拒绝写入"))
+        }
+        val script = buildString {
+            appendLine("#!/system/bin/sh")
+            appendLine("set -e")
+            appendLine("if [ ! -d /data/adb ]; then")
+            appendLine("  echo '[ERROR] 未找到 /data/adb 目录，当前 Root 方案可能不支持 service.d 开机脚本' >&2")
+            appendLine("  exit 1")
+            appendLine("fi")
+            appendLine("mkdir -p '$SERVICE_D_DIR'")
+            appendLine("cat <<'$HEREDOC_EOF' > '$SERVICE_D_SCRIPT_PATH'")
+            appendLine(bootScript)
+            appendLine(HEREDOC_EOF)
+            appendLine("chmod 755 '$SERVICE_D_SCRIPT_PATH'")
+            appendLine("chown 0:0 '$SERVICE_D_SCRIPT_PATH' 2>/dev/null || true")
+            appendLine("if [ -x '$SERVICE_D_SCRIPT_PATH' ]; then")
+            appendLine("  echo \"[OK] 已写入开机脚本: $SERVICE_D_SCRIPT_PATH\"")
+            appendLine("  ls -l '$SERVICE_D_SCRIPT_PATH'")
+            appendLine("else")
+            appendLine("  echo '[ERROR] 开机脚本写入或赋权失败' >&2")
+            appendLine("  exit 1")
+            appendLine("fi")
+        }.trimEnd()
+        return Result.success(script)
+    }
+
+    fun buildRemoveServiceDScript(): String {
+        return """
+            #!/system/bin/sh
+            if [ -f '$SERVICE_D_SCRIPT_PATH' ]; then
+              rm -f '$SERVICE_D_SCRIPT_PATH'
+              echo '[OK] 已移除开机脚本: $SERVICE_D_SCRIPT_PATH'
+            else
+              echo '[OK] 开机脚本不存在，无需移除'
+            fi
+        """.trimIndent()
+    }
+
+    fun buildCheckServiceDScript(): String {
+        return """
+            if [ -x '$SERVICE_D_SCRIPT_PATH' ]; then
+              echo 'INSTALLED'
+              ls -l '$SERVICE_D_SCRIPT_PATH'
+            else
+              echo 'NOT_INSTALLED'
+            fi
+        """.trimIndent()
+    }
+
+    fun buildReadServiceDLogScript(): String {
+        return """
+            if [ -f '$SERVICE_D_LOG_PATH' ]; then
+              tail -n 120 '$SERVICE_D_LOG_PATH'
+            else
+              echo '暂无开机脚本执行日志（$SERVICE_D_LOG_PATH 尚未生成，设备重启执行后会写入此处）。'
+            fi
+        """.trimIndent()
     }
 }

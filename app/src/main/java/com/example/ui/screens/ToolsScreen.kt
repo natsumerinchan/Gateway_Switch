@@ -78,6 +78,8 @@ fun ToolsScreen(
     onCheckRoot: () -> Unit,
     onToggleAutoApplyOnBoot: (Boolean) -> Unit,
     onSelectBootDelay: (Int) -> Unit,
+    onPreviewBootScript: () -> Unit,
+    onViewBootLog: () -> Unit,
     onRestoreDhcp: () -> Unit,
     onPreviewDhcpScript: () -> Unit,
     onPingTest: (String) -> Unit,
@@ -169,38 +171,49 @@ fun ToolsScreen(
                     }
                     Switch(
                         checked = state.autoApplyOnBoot,
+                        enabled = !state.isUpdatingBootScript,
                         onCheckedChange = onToggleAutoApplyOnBoot,
                         modifier = Modifier.testTag("tools_boot_auto_apply_switch"),
                     )
                 }
 
                 val targetProfile = state.lastAppliedProfile
-                val targetText = if (targetProfile != null) {
-                    stringResource(
-                        R.string.tools_boot_target,
-                        targetProfile.name,
-                        targetProfile.interfaceName,
-                    )
-                } else {
-                    stringResource(R.string.tools_boot_no_target)
+                val statusText = when {
+                    state.isUpdatingBootScript -> "正在更新 /data/adb/service.d/ 脚本…"
+                    state.isBootScriptInstalled && targetProfile != null ->
+                        stringResource(R.string.tools_boot_status_installed) + "\n" +
+                            stringResource(R.string.tools_boot_target, targetProfile.name, targetProfile.interfaceName)
+                    state.isBootScriptInstalled -> stringResource(R.string.tools_boot_status_installed)
+                    targetProfile != null ->
+                        stringResource(R.string.tools_boot_status_missing) + "\n" +
+                            stringResource(R.string.tools_boot_target, targetProfile.name, targetProfile.interfaceName)
+                    else -> stringResource(R.string.tools_boot_no_target)
                 }
-                val targetColor = if (targetProfile != null) {
+                val statusColor = if (state.isBootScriptInstalled) {
                     StatusSuccess
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Surface(
-                    color = targetColor.copy(alpha = 0.1f),
+                    color = statusColor.copy(alpha = 0.1f),
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, targetColor.copy(alpha = 0.3f)),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.3f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = targetText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = targetColor,
+                    Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (state.isUpdatingBootScript) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = statusColor,
+                        )
+                    }
                 }
 
                 AnimatedVisibility(visible = state.autoApplyOnBoot) {
@@ -219,6 +232,7 @@ fun ToolsScreen(
                             AppPreferences.DELAY_OPTIONS.forEach { seconds ->
                                 FilterChip(
                                     selected = state.bootDelaySeconds == seconds,
+                                    enabled = !state.isUpdatingBootScript,
                                     onClick = { onSelectBootDelay(seconds) },
                                     label = { Text("$seconds 秒") },
                                     colors = FilterChipDefaults.filterChipColors(
@@ -229,15 +243,41 @@ fun ToolsScreen(
                                 )
                             }
                         }
-                        if (state.rootStatus != RootStatus.GRANTED) {
-                            Text(
-                                text = stringResource(R.string.tools_boot_root_warning),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onPreviewBootScript,
+                        enabled = targetProfile != null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tools_boot_preview_button"),
+                    ) {
+                        Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.tools_boot_preview_btn))
+                    }
+                    FilledTonalButton(
+                        onClick = onViewBootLog,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tools_boot_log_button"),
+                    ) {
+                        Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.tools_boot_log_btn))
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.tools_boot_sync_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 

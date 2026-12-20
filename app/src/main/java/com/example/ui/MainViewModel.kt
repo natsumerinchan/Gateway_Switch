@@ -57,6 +57,8 @@ data class MainUiState(
     val routeDumpText: String = "",
     val autoApplyOnBoot: Boolean = false,
     val bootDelaySeconds: Int = AppPreferences.DEFAULT_DELAY_SECONDS,
+    val isBootScriptInstalled: Boolean = false,
+    val isUpdatingBootScript: Boolean = false,
 ) {
     val activeSnapshot: InterfaceSnapshot
         get() = interfaces.firstOrNull { it.interfaceName == selectedInterfaceName }
@@ -94,6 +96,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val routeDumpText: String = "",
         val autoApplyOnBoot: Boolean = false,
         val bootDelaySeconds: Int = AppPreferences.DEFAULT_DELAY_SECONDS,
+        val isBootScriptInstalled: Boolean = false,
+        val isUpdatingBootScript: Boolean = false,
     )
 
     private val ephemeral = MutableStateFlow(
@@ -131,6 +135,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             routeDumpText = e.routeDumpText,
             autoApplyOnBoot = e.autoApplyOnBoot,
             bootDelaySeconds = e.bootDelaySeconds,
+            isBootScriptInstalled = e.isBootScriptInstalled,
+            isUpdatingBootScript = e.isUpdatingBootScript,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -150,11 +156,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAutoApplyOnBoot(enabled: Boolean) {
-        preferences.autoApplyOnBoot = enabled
-        ephemeral.update { it.copy(autoApplyOnBoot = enabled) }
-        _toastMessage.tryEmit(
-            if (enabled) "已开启开机自动应用上次方案" else "已关闭开机自动应用",
-        )
+        if (enabled) {
+            if (ephemeral.value.rootStatus != RootStatus.GRANTED) {
+                ephemeral.update { it.copy(showNoRootDialog = true) }
+                return
+            }
+            preferences.autoApplyOnBoot = true
+            ephemeral.update { it.copy(autoApplyOnBoot = true) }
+            val lastProfile = uiState.value.lastAppliedProfile
+            if (lastProfile != null) {
+                viewModelScope.launch {
+                    val ok = installOrUpdateBootScript(lastProfile, emitToast = true)
+                    if (!ok) {
+                        preferences.autoApplyOnBoot = false
+                        ephemeral.update { it.copy(autoApplyOnBoot = false) }
+                    }
+                }
+            } else {
+                _toastMessage.tryEmit("已开启开机自启，请先在切换台应用一次方案后自动写入脚本")
+            }
+        } else {
+            preferences.autoApplyOnBoot = false
+            ephemeral.update { it.copy(autoApplyOnBoot = false) }
+            if (ephemeral.value.rootStatus == RootStatus.GRANTED) {
+                viewModelScope.launch {
+                    removeBootScript(emitToast = true)
+                }
+            } else {
+                ephemeral.update { it.copy(isBootScriptInstalled = false) }
+                _toastMessage.tryEmit("已关闭开机自动应用")
+            }
+        }
     }
 
     fun setBootDelaySeconds(seconds: Int) {
@@ -164,6 +196,152 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         preferences.bootDelaySeconds = clamped
         ephemeral.update { it.copy(bootDelaySeconds = clamped) }
+        val lastProfile = uiState.value.lastAppliedProfile
+        if (ephemeral.value.autoApplyOnBoot &&
+            lastProfile != null &&
+            ephemeral.value.rootStatus == RootStatus.GRANTED
+        ) {
+            viewModelScope.launch {
+                installOrUpdateBootScript(lastProfile, emitToast = true)
+            }
+        }
+    }
+
+    fun previewBootScript() {
+        val profile = uiState.value.lastAppliedProfile
+        if (profile == null) {
+            _toastMessage.tryEmit("尚未应用过方案，请先在切换台应用一次方案后再预览")
+            return
+        }
+        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == profile.interfaceName }
+        val result = GatewayCommandBuilder.buildServiceDBootScript(
+            profile = profile,
+            delaySeconds = ephemeral.value.bootDelaySeconds,
+            existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
+            existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
+        )
+        if (result.isSuccess) {
+            ephemeral.update {
+                it.copy(
+                    scriptPreview = ScriptPreviewState(
+                        title = "开机脚本 · ${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}",
+                        script = result.getOrThrow(),
+                    ),
+                )
+            }
+        } else {
+            _toastMessage.tryEmit(result.exceptionOrNull()?.message ?: "开机脚本生成失败")
+        }
+    }
+
+    fun viewBootLog() {
+        if (ephemeral.value.rootStatus != RootStatus.GRANTED) {
+            ephemeral.update { it.copy(showNoRootDialog = true) }
+            return
+        }
+        viewModelScope.launch {
+            val result = rootShell.execute(
+                GatewayCommandBuilder.buildReadServiceDLogScript(),
+                timeoutSeconds = 10,
+            )
+            val content = buildString {
+                if (result.stdout.isNotBlank()) append(result.stdout)
+                if (result.stderr.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("[STDERR]\n").append(result.stderr)
+                }
+                if (isBlank()) append("暂无输出（退出码 ${result.exitCode}）")
+            }
+            ephemeral.update {
+                it.copy(
+                    scriptPreview = ScriptPreviewState(
+                        title = "开机执行日志 · ${GatewayCommandBuilder.SERVICE_D_LOG_PATH}",
+                        script = content,
+                    ),
+                )
+            }
+        }
+    }
+
+    private suspend fun checkBootScriptStatus() {
+        val result = rootShell.execute(
+            GatewayCommandBuilder.buildCheckServiceDScript(),
+            timeoutSeconds = 8,
+        )
+        val installed = result.isSuccess && result.stdout.lineSequence().any { it.trim() == "INSTALLED" }
+        ephemeral.update { it.copy(isBootScriptInstalled = installed) }
+    }
+
+    private suspend fun installOrUpdateBootScript(
+        profile: GatewayProfile,
+        emitToast: Boolean,
+    ): Boolean {
+        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == profile.interfaceName }
+        val bootScriptResult = GatewayCommandBuilder.buildServiceDBootScript(
+            profile = profile,
+            delaySeconds = ephemeral.value.bootDelaySeconds,
+            existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
+            existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
+        )
+        if (bootScriptResult.isFailure) {
+            if (emitToast) {
+                _toastMessage.tryEmit(bootScriptResult.exceptionOrNull()?.message ?: "开机脚本生成失败")
+            }
+            return false
+        }
+        val installResult = GatewayCommandBuilder.buildInstallServiceDScript(bootScriptResult.getOrThrow())
+        if (installResult.isFailure) {
+            if (emitToast) {
+                _toastMessage.tryEmit(installResult.exceptionOrNull()?.message ?: "安装脚本生成失败")
+            }
+            return false
+        }
+        ephemeral.update { it.copy(isUpdatingBootScript = true) }
+        val shellResult = rootShell.execute(installResult.getOrThrow(), timeoutSeconds = 12)
+        repository.recordExecutionLog(
+            profileName = "写入开机脚本 · ${profile.name}",
+            interfaceName = profile.interfaceName,
+            result = shellResult,
+        )
+        val ok = shellResult.isSuccess
+        ephemeral.update {
+            it.copy(
+                isUpdatingBootScript = false,
+                isBootScriptInstalled = if (ok) true else it.isBootScriptInstalled,
+            )
+        }
+        if (emitToast) {
+            _toastMessage.tryEmit(
+                if (ok) "已写入 ${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}"
+                else "写入开机脚本失败（退出码 ${shellResult.exitCode}），请在日志查看",
+            )
+        }
+        return ok
+    }
+
+    private suspend fun removeBootScript(emitToast: Boolean) {
+        ephemeral.update { it.copy(isUpdatingBootScript = true) }
+        val shellResult = rootShell.execute(
+            GatewayCommandBuilder.buildRemoveServiceDScript(),
+            timeoutSeconds = 10,
+        )
+        repository.recordExecutionLog(
+            profileName = "移除开机脚本",
+            interfaceName = uiState.value.selectedInterfaceName,
+            result = shellResult,
+        )
+        ephemeral.update {
+            it.copy(
+                isUpdatingBootScript = false,
+                isBootScriptInstalled = if (shellResult.isSuccess) false else it.isBootScriptInstalled,
+            )
+        }
+        if (emitToast) {
+            _toastMessage.tryEmit(
+                if (shellResult.isSuccess) "已移除 /data/adb/service.d/ 开机脚本"
+                else "移除开机脚本失败（退出码 ${shellResult.exitCode}）",
+            )
+        }
     }
 
     fun selectInterface(name: String) {
@@ -176,6 +354,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val granted = rootShell.checkRootAccess()
             ephemeral.update {
                 it.copy(rootStatus = if (granted) RootStatus.GRANTED else RootStatus.DENIED_OR_MISSING)
+            }
+            if (granted) {
+                checkBootScriptStatus()
+            } else {
+                ephemeral.update { it.copy(isBootScriptInstalled = false) }
             }
             refreshNetwork(useRoot = granted)
         }
@@ -355,7 +538,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (result.isSuccess) {
                 repository.markApplied(profile.id)
                 ephemeral.update { it.copy(selectedInterfaceName = profile.interfaceName) }
-                _toastMessage.tryEmit("已切换至：${profile.name}（${result.durationMs} ms）")
+                if (ephemeral.value.autoApplyOnBoot) {
+                    val synced = installOrUpdateBootScript(profile, emitToast = false)
+                    _toastMessage.tryEmit(
+                        if (synced) "已切换至：${profile.name}，并已同步开机脚本"
+                        else "已切换至：${profile.name}（开机脚本同步失败，请查看日志）",
+                    )
+                } else {
+                    _toastMessage.tryEmit("已切换至：${profile.name}（${result.durationMs} ms）")
+                }
                 delay(400)
                 refreshNetwork(useRoot = true)
             } else {
@@ -391,6 +582,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (result.isSuccess) {
                 repository.clearAppliedFlags()
+                ephemeral.update { it.copy(isBootScriptInstalled = false) }
                 _toastMessage.tryEmit("已触发 $iface 恢复 DHCP")
                 delay(1500)
                 refreshNetwork(useRoot = true)

@@ -141,7 +141,44 @@ class GatewayCoreTest {
         val script = GatewayCommandBuilder.buildRestoreDhcpScript("eth0").getOrThrow()
         assertTrue(script.contains("iptables -t nat -X GWSW_DNS"))
         assertTrue(script.contains("ip6tables -t nat -X GWSW_DNS"))
+        assertTrue(script.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
         assertTrue(script.contains("/data/misc/apexdata/com.android.ethernet/ipconfig.txt"))
         assertTrue(script.contains("rm -f \"\$CFG\""))
+    }
+
+    @Test
+    fun serviceDBootScriptRunsInBackgroundAndInstallsSafely() {
+        val profile = GatewayProfile(
+            name = "旁路由 \"测试\" \$(id)",
+            interfaceName = "eth0",
+            keepCurrentIpv4 = false,
+            ipv4Address = "192.168.1.2",
+            ipv4Prefix = 24,
+            ipv4Gateway = "192.168.1.10",
+            ipv4Dns = "192.168.1.10",
+        )
+        val bootScript = GatewayCommandBuilder.buildServiceDBootScript(
+            profile = profile,
+            delaySeconds = 15,
+        ).getOrThrow()
+
+        assertTrue(bootScript.startsWith("#!/system/bin/sh"))
+        assertTrue(bootScript.contains("BOOT_DELAY=15"))
+        assertTrue(bootScript.contains("sys.boot_completed"))
+        assertTrue(bootScript.contains("LOG_FILE='${GatewayCommandBuilder.SERVICE_D_LOG_PATH}'"))
+        assertTrue(bootScript.contains(") >\"\$LOG_FILE\" 2>&1 &"))
+        assertTrue(bootScript.contains("NETID=\"\""))
+        assertTrue(bootScript.contains("printf '=== [%s] 开机自动应用开始: %s ===\\n'"))
+        assertTrue(bootScript.contains("'旁路由 \"测试\" \$(id)'"))
+
+        val installScript = GatewayCommandBuilder.buildInstallServiceDScript(bootScript).getOrThrow()
+        assertTrue(installScript.contains("mkdir -p '${GatewayCommandBuilder.SERVICE_D_DIR}'"))
+        assertTrue(installScript.contains("chmod 755 '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
+        assertTrue(installScript.contains("cat <<'__GWSW_SERVICE_D_EOF__' > '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
+
+        assertTrue(GatewayCommandBuilder.buildInstallServiceDScript("__GWSW_SERVICE_D_EOF__").isFailure)
+
+        val removeScript = GatewayCommandBuilder.buildRemoveServiceDScript()
+        assertTrue(removeScript.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
     }
 }

@@ -275,6 +275,8 @@ private fun GatewaySwitchApp(
                                 onCheckRoot = viewModel::checkRootAndRefresh,
                                 onToggleAutoApplyOnBoot = viewModel::setAutoApplyOnBoot,
                                 onSelectBootDelay = viewModel::setBootDelaySeconds,
+                                onPreviewBootScript = viewModel::previewBootScript,
+                                onViewBootLog = viewModel::viewBootLog,
                                 onRestoreDhcp = viewModel::requestRestoreDhcp,
                                 onPreviewDhcpScript = viewModel::previewDhcpScript,
                                 onPingTest = viewModel::testGatewayConnectivity,

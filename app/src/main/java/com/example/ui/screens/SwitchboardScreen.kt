@@ -208,7 +208,7 @@ fun SwitchboardScreen(
             items(state.profiles, key = { it.id }) { profile ->
                 GatewayProfileCard(
                     profile = profile,
-                    autoApplyOnBoot = state.autoApplyOnBoot,
+                    autoApplyOnBoot = state.isBootScriptInstalled,
                     isApplying = state.applyingProfileId == profile.id,
                     isBusy = state.applyingProfileId != null || state.isRestoringDhcp,
                     onApply = { onApplyProfile(profile) },
