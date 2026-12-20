@@ -8,6 +8,35 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+fun gitOutput(vararg args: String): String? = runCatching {
+  val execOutput = providers.exec {
+    workingDir = rootDir
+    commandLine("git", *args)
+    isIgnoreExitValue = true
+  }
+  if (execOutput.result.get().exitValue == 0) {
+    execOutput.standardOutput.asText.get().trim().takeIf { it.isNotEmpty() }
+  } else {
+    null
+  }
+}.getOrNull()
+
+val gitCommitCount: Int = gitOutput("rev-list", "--count", "HEAD")
+  ?.toIntOrNull()
+  ?.takeIf { it > 0 } ?: 1
+
+val gitExactTag: String? = gitOutput("describe", "--tags", "--exact-match", "HEAD")
+val gitLatestTag: String? = gitExactTag ?: gitOutput("describe", "--tags", "--abbrev=0", "HEAD")
+val gitShortHash: String? = gitOutput("rev-parse", "--short=7", "HEAD")
+
+val computedVersionName: String = when {
+  gitExactTag != null -> gitExactTag
+  gitLatestTag != null && gitShortHash != null -> "$gitLatestTag-$gitShortHash"
+  gitLatestTag != null -> gitLatestTag
+  gitShortHash != null -> "1.0.$gitCommitCount-$gitShortHash"
+  else -> "1.0.$gitCommitCount"
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
@@ -16,8 +45,8 @@ android {
     applicationId = "com.aistudio.gatewayswitch.rkpwzm"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0.0"
+    versionCode = gitCommitCount
+    versionName = computedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
