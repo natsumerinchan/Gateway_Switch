@@ -466,30 +466,47 @@ fun ToolsScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val addedServers = mutableSetOf<String>()
                     AssistChip(
                         onClick = { nsServer = "" },
                         label = { Text("系统默认") },
                     )
-                    active.ipv4DnsServers.firstOrNull()?.let { dns ->
-                        AssistChip(
-                            onClick = { nsServer = dns },
-                            label = { Text("当前 $dns") },
-                        )
+                    active.ipv4DnsServers.distinct().forEach { dns ->
+                        if (addedServers.add(dns)) {
+                            AssistChip(
+                                onClick = { nsServer = dns },
+                                label = { Text("当前 v4 $dns") },
+                            )
+                        }
                     }
-                    if (active.ipv4Gateway.isNotBlank()) {
+                    active.ipv6DnsServers.distinct().forEach { dns ->
+                        if (addedServers.add(dns)) {
+                            AssistChip(
+                                onClick = { nsServer = dns },
+                                label = { Text("当前 v6 $dns") },
+                            )
+                        }
+                    }
+                    if (active.ipv4Gateway.isNotBlank() && addedServers.add(active.ipv4Gateway)) {
                         AssistChip(
                             onClick = { nsServer = active.ipv4Gateway },
-                            label = { Text("网关 ${active.ipv4Gateway}") },
+                            label = { Text("v4 网关 ${active.ipv4Gateway}") },
                         )
                     }
-                    AssistChip(
-                        onClick = { nsServer = "223.5.5.5" },
-                        label = { Text("223.5.5.5") },
-                    )
-                    AssistChip(
-                        onClick = { nsServer = "1.1.1.1" },
-                        label = { Text("1.1.1.1") },
-                    )
+                    if (active.ipv6Gateway.isNotBlank() && addedServers.add(active.ipv6Gateway)) {
+                        AssistChip(
+                            onClick = { nsServer = active.ipv6Gateway },
+                            label = { Text("v6 网关 ${active.ipv6Gateway}") },
+                        )
+                    }
+                    listOf("223.5.5.5", "1.1.1.1", "2400:3200::1").forEach { pub ->
+                        if (addedServers.add(pub)) {
+                            AssistChip(
+                                onClick = { nsServer = pub },
+                                label = { Text(pub) },
+                            )
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
