@@ -79,10 +79,11 @@
 
 - **自动触发**：推送至 `main`/`master`、创建 `v*` 标签、提交 Pull Request 或手动触发 `workflow_dispatch`。
 - **默认流程**：使用 JDK 21（Temurin）+ Gradle 9.3.1 自动运行 `:app:testDebugUnitTest` 与 `:app:assembleDebug`，并上传 `gateway-switch-debug-apk` Artifact（保留 30 天）。
-- **签名 Release 与自动发版**（可选）：在仓库 **Secrets** 中配置以下三项后，手动勾选 `build_release` 或推送 `v*` 标签即可生成签名 Release APK 并自动发布 GitHub Release：
+- **签名 Release 与自动发版**（可选）：在仓库 **Secrets** 中配置以下项后，手动勾选 `build_release` 或推送 `v*` 标签即可生成签名 Release APK 并自动发布 GitHub Release：
   - `KEYSTORE_BASE64`：Base64 编码的 `.jks` 签名文件
   - `STORE_PASSWORD`：Keystore 密码
-  - `KEY_PASSWORD`：Key 别名密码（alias 需为 `upload`）
+  - `KEY_PASSWORD`：Key 别名密码
+  - `KEY_ALIAS`（可选）：签名别名（不填默认按 `upload` 处理；填写其他别名时会在 CI 临时副本中自动映射，不改变签名指纹）
 
 ---
 
