@@ -358,4 +358,166 @@ class NetworkInspector(
                 PingResult(clean, false, e.message ?: "检测失败")
             }
         }
+
+    suspend fun runNslookup(
+        domain: String,
+        dnsServer: String,
+        hasRoot: Boolean,
+    ): DiagnosticResult = withContext(Dispatchers.IO) {
+        val cleanDomain = domain.trim()
+        val cleanServer = dnsServer.trim()
+        if (!IpValidator.isValidHostnameOrIp(cleanDomain)) {
+            return@withContext DiagnosticResult(
+                target = cleanDomain,
+                methodLabel = "校验失败",
+                success = false,
+                output = "域名或 IP 格式无效：$cleanDomain",
+            )
+        }
+        if (cleanServer.isNotEmpty() &&
+            !IpValidator.isValidIpv4(cleanServer) &&
+            !IpValidator.isValidIpv6(cleanServer)
+        ) {
+            return@withContext DiagnosticResult(
+                target = cleanDomain,
+                methodLabel = "校验失败",
+                success = false,
+                output = "DNS 服务器地址无效：$cleanServer",
+            )
+        }
+
+        // If a custom DNS server is specified and domain is a hostname, query via pure-Kotlin UDP DNS
+        // for structured A/AAAA + TTL + RTT output without relying on BusyBox nslookup availability.
+        if (cleanServer.isNotEmpty() && IpValidator.isValidHostname(cleanDomain)) {
+            val start = System.currentTimeMillis()
+            val queryRes = DnsQueryClient.query(cleanDomain, cleanServer, timeoutMs = 3500)
+            val elapsed = System.currentTimeMillis() - start
+            return@withContext queryRes.fold(
+                onSuccess = { text ->
+                    DiagnosticResult(
+                        target = cleanDomain,
+                        methodLabel = "UDP DNS · $cleanServer",
+                        success = true,
+                        output = text,
+                        durationMs = elapsed,
+                    )
+                },
+                onFailure = { err ->
+                    DiagnosticResult(
+                        target = cleanDomain,
+                        methodLabel = "UDP DNS · $cleanServer",
+                        success = false,
+                        output = err.message ?: "DNS 查询失败",
+                        durationMs = elapsed,
+                    )
+                },
+            )
+        }
+
+        // Try shell nslookup / busybox nslookup when available (works for reverse PTR too)
+        if (hasRoot) {
+            val scriptRes = GatewayCommandBuilder.buildNslookupScript(cleanDomain, cleanServer)
+            if (scriptRes.isSuccess) {
+                val shell = rootShell.execute(scriptRes.getOrThrow(), timeoutSeconds = 12)
+                if (!shell.stdout.contains("NSLOOKUP_MISSING") && (shell.stdout.isNotBlank() || shell.stderr.isNotBlank())) {
+                    val lines = shell.stdout.lineSequence().toList()
+                    val method = lines.firstOrNull { it.startsWith("[METHOD]") }
+                        ?.removePrefix("[METHOD]")?.trim() ?: "nslookup"
+                    val body = lines.filterNot { it.startsWith("[METHOD]") }.joinToString("\n").trim()
+                    val combined = buildString {
+                        if (body.isNotEmpty()) append(body)
+                        if (shell.stderr.isNotBlank()) {
+                            if (isNotEmpty()) append("\n")
+                            append(shell.stderr.trim())
+                        }
+                    }
+                    return@withContext DiagnosticResult(
+                        target = cleanDomain,
+                        methodLabel = "$method · Root",
+                        success = shell.isSuccess,
+                        output = combined.ifBlank { "（无输出，退出码 ${shell.exitCode}）" },
+                        durationMs = shell.durationMs,
+                    )
+                }
+            }
+        }
+
+        // Universal fallback: Android system resolver (respects netd DNS / GWSW_DNS NAT redirection)
+        val start = System.currentTimeMillis()
+        try {
+            val addrs = InetAddress.getAllByName(cleanDomain)
+            val elapsed = System.currentTimeMillis() - start
+            val v4 = addrs.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }.distinct()
+            val v6 = addrs.filterIsInstance<Inet6Address>().mapNotNull { it.hostAddress?.substringBefore("%") }.distinct()
+            val out = buildString {
+                appendLine("Resolver: 系统默认 DNS（遵循当前策略/NAT 重定向）")
+                appendLine("Query:    $cleanDomain")
+                appendLine("Elapsed:  ${elapsed} ms")
+                appendLine()
+                appendLine("[IPv4 / A]")
+                if (v4.isEmpty()) appendLine("  (无)") else v4.forEach { appendLine("  $it") }
+                appendLine()
+                appendLine("[IPv6 / AAAA]")
+                if (v6.isEmpty()) appendLine("  (无)") else v6.forEach { appendLine("  $it") }
+            }.trimEnd()
+            DiagnosticResult(
+                target = cleanDomain,
+                methodLabel = "系统解析器",
+                success = true,
+                output = out,
+                durationMs = elapsed,
+            )
+        } catch (e: Exception) {
+            val elapsed = System.currentTimeMillis() - start
+            DiagnosticResult(
+                target = cleanDomain,
+                methodLabel = "系统解析器",
+                success = false,
+                output = "解析失败：${e.message ?: "未知错误"}",
+                durationMs = elapsed,
+            )
+        }
+    }
+
+    suspend fun runTraceroute(
+        target: String,
+        maxHops: Int,
+        hasRoot: Boolean,
+    ): DiagnosticResult = withContext(Dispatchers.IO) {
+        val cleanTarget = target.trim()
+        val scriptRes = GatewayCommandBuilder.buildTracerouteScript(cleanTarget, maxHops)
+        if (scriptRes.isFailure) {
+            return@withContext DiagnosticResult(
+                target = cleanTarget,
+                methodLabel = "校验失败",
+                success = false,
+                output = scriptRes.exceptionOrNull()?.message ?: "目标格式无效",
+            )
+        }
+        val script = scriptRes.getOrThrow()
+        val shell = if (hasRoot) {
+            rootShell.execute(script, timeoutSeconds = 40)
+        } else {
+            rootShell.executeUnprivileged(listOf("sh", "-c", script), timeoutSeconds = 40)
+        }
+        val lines = shell.stdout.lineSequence().toList()
+        val method = lines.firstOrNull { it.startsWith("[METHOD]") }
+            ?.removePrefix("[METHOD]")?.trim() ?: "traceroute"
+        val body = lines.filterNot { it.startsWith("[METHOD]") }.joinToString("\n").trim()
+        val combined = buildString {
+            if (body.isNotEmpty()) append(body)
+            if (shell.stderr.isNotBlank()) {
+                if (isNotEmpty()) append("\n")
+                append("[STDERR]\n").append(shell.stderr.trim())
+            }
+        }
+        val scopeLabel = if (hasRoot) "Root · main 表" else "普通权限 · APP 表"
+        DiagnosticResult(
+            target = cleanTarget,
+            methodLabel = "$method · $scopeLabel",
+            success = shell.isSuccess,
+            output = combined.ifBlank { "（无输出，退出码 ${shell.exitCode}）" },
+            durationMs = shell.durationMs,
+        )
+    }
 }

@@ -514,4 +514,90 @@ object GatewayCommandBuilder {
             fi
         """.trimIndent()
     }
+
+    fun buildNslookupScript(domain: String, dnsServer: String = ""): Result<String> {
+        val cleanDomain = domain.trim()
+        val cleanServer = dnsServer.trim()
+        if (!IpValidator.isValidHostnameOrIp(cleanDomain)) {
+            return Result.failure(IllegalArgumentException("域名或 IP 格式无效：$cleanDomain"))
+        }
+        if (cleanServer.isNotEmpty() &&
+            !IpValidator.isValidIpv4(cleanServer) &&
+            !IpValidator.isValidIpv6(cleanServer)
+        ) {
+            return Result.failure(IllegalArgumentException("DNS 服务器地址无效：$cleanServer"))
+        }
+        val args = if (cleanServer.isNotEmpty()) "'$cleanDomain' '$cleanServer'" else "'$cleanDomain'"
+        val script = """
+            export PATH="/system/bin:/system/xbin:/vendor/bin:${'$'}PATH"
+            if command -v nslookup >/dev/null 2>&1; then
+              echo "[METHOD] nslookup"
+              nslookup $args
+              exit ${'$'}?
+            fi
+            for BB in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox "${'$'}(command -v busybox 2>/dev/null)"; do
+              if [ -n "${'$'}BB" ] && [ -x "${'$'}BB" ] && "${'$'}BB" nslookup -h >/dev/null 2>&1; then
+                echo "[METHOD] busybox nslookup"
+                "${'$'}BB" nslookup $args
+                exit ${'$'}?
+              fi
+            done
+            echo "NSLOOKUP_MISSING"
+        """.trimIndent()
+        return Result.success(script)
+    }
+
+    fun buildTracerouteScript(target: String, maxHops: Int = 15): Result<String> {
+        val cleanTarget = target.trim()
+        if (!IpValidator.isValidHostnameOrIp(cleanTarget)) {
+            return Result.failure(IllegalArgumentException("目标域名或 IP 格式无效：$cleanTarget"))
+        }
+        val hops = maxHops.coerceIn(1, 30)
+        val isV6 = IpValidator.isValidIpv6(cleanTarget)
+        val trCmd = if (isV6) "traceroute6" else "traceroute"
+        val pingCmd = if (isV6) "ping6" else "ping"
+        val script = """
+            export PATH="/system/bin:/system/xbin:/vendor/bin:${'$'}PATH"
+            if command -v $trCmd >/dev/null 2>&1; then
+              echo "[METHOD] $trCmd"
+              $trCmd -n -m $hops -w 2 '$cleanTarget'
+              exit ${'$'}?
+            fi
+            for BB in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox "${'$'}(command -v busybox 2>/dev/null)"; do
+              if [ -n "${'$'}BB" ] && [ -x "${'$'}BB" ] && "${'$'}BB" --list 2>/dev/null | grep -qx '$trCmd'; then
+                echo "[METHOD] busybox $trCmd"
+                "${'$'}BB" $trCmd -n -m $hops -w 2 '$cleanTarget'
+                exit ${'$'}?
+              fi
+            done
+            echo "[METHOD] $pingCmd TTL 探测 (最多 $hops 跳)"
+            echo "traceroute to $cleanTarget, $hops hops max"
+            TTL=1
+            while [ "${'$'}TTL" -le $hops ]; do
+              OUT="${'$'}($pingCmd -n -c 1 -W 1 -t "${'$'}TTL" '$cleanTarget' 2>&1)"
+              RC=${'$'}?
+              HOP_IP="${'$'}(printf '%s\n' "${'$'}OUT" | awk '
+                /^[Ff]rom / { ip=${'$'}2; sub(/:.*/, "", ip); print ip; exit }
+                /bytes from / { for(i=1;i<=NF;i++) if(${'$'}i=="from") { ip=${'$'}(i+1); sub(/:.*/, "", ip); print ip; exit } }
+              ')"
+              RTT="${'$'}(printf '%s\n' "${'$'}OUT" | sed -n 's/.*time=\([0-9.]*[[:space:]]*ms\).*/\1/p' | head -n1)"
+              if [ -n "${'$'}HOP_IP" ]; then
+                if [ -n "${'$'}RTT" ]; then
+                  printf '%2d  %s  %s\n' "${'$'}TTL" "${'$'}HOP_IP" "${'$'}RTT"
+                else
+                  printf '%2d  %s\n' "${'$'}TTL" "${'$'}HOP_IP"
+                fi
+              else
+                printf '%2d  *\n' "${'$'}TTL"
+              fi
+              if [ "${'$'}RC" -eq 0 ]; then
+                echo "[DONE] 已到达目标"
+                exit 0
+              fi
+              TTL=${'$'}((TTL + 1))
+            done
+            echo "[DONE] 已达到最大跳数 ($hops)"
+        """.trimIndent()
+        return Result.success(script)
+    }
 }

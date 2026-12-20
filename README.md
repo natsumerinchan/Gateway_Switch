@@ -28,6 +28,8 @@
   - 开机执行日志输出至 `/data/adb/gateway-switch.log`，可在工具页直接预览开机脚本或查看开机日志。
   - 切换新方案或修改等待时间时自动同步脚本；关闭开关或恢复 DHCP 时自动移除脚本。
 - **网关连通性检测**：支持对 IPv4 / IPv6 网关及公共 DNS 执行 `ping` / `ping6` 延迟测试。
+- **DNS 解析测试 (`nslookup`)**：支持留空走系统默认解析（遵循策略/NAT DNS 重定向），或指定任意 IPv4/IPv6 DNS 服务器直接发起 UDP DNS（A / AAAA、TTL、耗时）查询，兼容缺少 `nslookup` 命令的设备。
+- **路由追踪 (`traceroute`)**：支持 8 / 15 / 25 跳配置，优先调用系统或 BusyBox 的 `traceroute`/`traceroute6`，缺失时自动回退为 `ping`/`ping6` 递增 TTL 探测，并标明当前探测使用的路由表范围（Root `main` 表 / 普通权限 APP 表）。
 - **子网掩码 / CIDR 双向换算**。
 - **只读路由表查看**：导出 `ip rule`、IPv4/IPv6 路由表、`ip addr` 与 `GWSW_DNS` NAT 规则。
 
@@ -43,7 +45,7 @@
    - Android 7–9：优先调用 `ndc resolver setnetdns` + `flushnet`。
    - Android 10+（已移除 `ndc resolver setnetdns`）：自动回退到可逆的独立 NAT 链 `GWSW_DNS`（`iptables`/`ip6tables -t nat OUTPUT` 重定向 53 端口，并包含防回环 `-j RETURN` 规则）。若系统开启了私人 DNS（`private_dns_mode=hostname`），DoT 会绕过 53 端口重定向，脚本会给出提示。
    - `service.d` 开机脚本不固化 `netId`，确保每次重启后动态获取最新 `netId`。
-4. **关于系统设置与部分调试工具的显示差异**：本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），不会改动 Android `ConnectivityService` 内存中的 `IpConfiguration`；因此系统设置界面及部分仅读取 Java 网络信息 API 的调试工具（如 PingTools）仍可能显示原 DHCP/主路由地址，不影响其他应用的实际路由走向。
+4. **关于系统设置与部分调试工具的显示差异**：本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），不会改动 Android `ConnectivityService` 内存中的 `IpConfiguration`；因此系统设置界面及部分仅读取 Java 网络信息 API 的调试工具（如 PingTools）仍可能显示原DHCP/静态路由地址，不影响其他应用的实际路由走向。
 
 ---
 
@@ -88,7 +90,8 @@
 app/src/main/java/com/example/
 ├── MainActivity.kt               # 自适应导航入口（手机底部栏 / 大屏侧边栏）
 ├── core/
-│   ├── GatewayCommandBuilder.kt  # Root 切换、恢复 DHCP、路由导出与 service.d 脚本生成
+│   ├── DnsQueryClient.kt         # 内置 UDP DNS (A/AAAA) 查询客户端
+│   ├── GatewayCommandBuilder.kt  # Root 切换、恢复 DHCP、诊断与 service.d 脚本生成
 │   ├── IpValidator.kt            # IPv4 / IPv6 / CIDR / 网卡名严格校验与换算
 │   ├── NetworkInspector.kt       # 系统 LinkProperties 与内核实时路由/DNS 读取
 │   ├── NetworkModels.kt          # 数据模型定义

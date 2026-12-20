@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.DiagnosticResult
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
@@ -53,6 +54,10 @@ data class MainUiState(
     val showDhcpConfirmDialog: Boolean = false,
     val isPinging: Boolean = false,
     val pingResult: PingResult? = null,
+    val isRunningNslookup: Boolean = false,
+    val nslookupResult: DiagnosticResult? = null,
+    val isRunningTraceroute: Boolean = false,
+    val tracerouteResult: DiagnosticResult? = null,
     val isDumpingRoutes: Boolean = false,
     val routeDumpText: String = "",
     val autoApplyOnBoot: Boolean = false,
@@ -92,6 +97,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val showDhcpConfirmDialog: Boolean = false,
         val isPinging: Boolean = false,
         val pingResult: PingResult? = null,
+        val isRunningNslookup: Boolean = false,
+        val nslookupResult: DiagnosticResult? = null,
+        val isRunningTraceroute: Boolean = false,
+        val tracerouteResult: DiagnosticResult? = null,
         val isDumpingRoutes: Boolean = false,
         val routeDumpText: String = "",
         val autoApplyOnBoot: Boolean = false,
@@ -131,6 +140,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showDhcpConfirmDialog = e.showDhcpConfirmDialog,
             isPinging = e.isPinging,
             pingResult = e.pingResult,
+            isRunningNslookup = e.isRunningNslookup,
+            nslookupResult = e.nslookupResult,
+            isRunningTraceroute = e.isRunningTraceroute,
+            tracerouteResult = e.tracerouteResult,
             isDumpingRoutes = e.isDumpingRoutes,
             routeDumpText = e.routeDumpText,
             autoApplyOnBoot = e.autoApplyOnBoot,
@@ -599,6 +612,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val hasRoot = ephemeral.value.rootStatus == RootStatus.GRANTED
             val res = inspector.testConnectivity(target, hasRoot)
             ephemeral.update { it.copy(isPinging = false, pingResult = res) }
+        }
+    }
+
+    fun runNslookup(domain: String, dnsServer: String) {
+        viewModelScope.launch {
+            ephemeral.update { it.copy(isRunningNslookup = true, nslookupResult = null) }
+            val hasRoot = ephemeral.value.rootStatus == RootStatus.GRANTED
+            val res = inspector.runNslookup(domain, dnsServer, hasRoot)
+            ephemeral.update { it.copy(isRunningNslookup = false, nslookupResult = res) }
+        }
+    }
+
+    fun runTraceroute(target: String, maxHops: Int = 15) {
+        viewModelScope.launch {
+            ephemeral.update { it.copy(isRunningTraceroute = true, tracerouteResult = null) }
+            val hasRoot = ephemeral.value.rootStatus == RootStatus.GRANTED
+            val res = inspector.runTraceroute(target, maxHops, hasRoot)
+            ephemeral.update { it.copy(isRunningTraceroute = false, tracerouteResult = res) }
         }
     }
 

@@ -47,6 +47,22 @@ object IpValidator {
         }
     }
 
+    private val HOSTNAME_LABEL_REGEX = Regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+
+    fun isValidHostname(host: String): Boolean {
+        val clean = host.trim().trimEnd('.')
+        if (clean.isEmpty() || clean.length > 253) return false
+        if (clean.startsWith("-") || clean.contains("..")) return false
+        val labels = clean.split('.')
+        return labels.all { HOSTNAME_LABEL_REGEX.matches(it) } && !isValidIpv4(clean)
+    }
+
+    fun isValidHostnameOrIp(value: String): Boolean {
+        val clean = value.trim()
+        if (clean.isEmpty() || clean.startsWith("-")) return false
+        return isValidIpv4(clean) || isValidIpv6(clean) || isValidHostname(clean)
+    }
+
     fun parseDnsList(raw: String): List<String> {
         return raw.split(',', '，', ';', '；', '\n', ' ')
             .map { it.trim() }

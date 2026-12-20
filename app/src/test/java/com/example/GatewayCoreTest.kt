@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.DnsQueryClient
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.IpValidator
@@ -184,5 +185,61 @@ class GatewayCoreTest {
 
         val removeScript = GatewayCommandBuilder.buildRemoveServiceDScript()
         assertTrue(removeScript.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
+    }
+
+    @Test
+    fun hostnameValidationAndDiagnosticScriptsRejectInjection() {
+        assertTrue(IpValidator.isValidHostname("www.baidu.com"))
+        assertTrue(IpValidator.isValidHostname("example-1.local"))
+        assertFalse(IpValidator.isValidHostname("192.168.1.1"))
+        assertFalse(IpValidator.isValidHostname("-v"))
+        assertFalse(IpValidator.isValidHostname("baidu.com;id"))
+        assertTrue(IpValidator.isValidHostnameOrIp("223.5.5.5"))
+        assertTrue(IpValidator.isValidHostnameOrIp("2400:3200::1"))
+
+        val nsScript = GatewayCommandBuilder.buildNslookupScript("www.baidu.com", "223.5.5.5").getOrThrow()
+        assertTrue(nsScript.contains("nslookup 'www.baidu.com' '223.5.5.5'"))
+        assertTrue(nsScript.contains("NSLOOKUP_MISSING"))
+        assertTrue(GatewayCommandBuilder.buildNslookupScript("baidu.com;id").isFailure)
+        assertTrue(GatewayCommandBuilder.buildNslookupScript("baidu.com", "1.1.1.1 && id").isFailure)
+
+        val trV4 = GatewayCommandBuilder.buildTracerouteScript("223.5.5.5", 15).getOrThrow()
+        assertTrue(trV4.contains("traceroute -n -m 15 -w 2 '223.5.5.5'"))
+        assertTrue(trV4.contains("ping -n -c 1 -W 1 -t"))
+        assertTrue(trV4.contains("[[:space:]]*ms"))
+
+        val trV6 = GatewayCommandBuilder.buildTracerouteScript("2400:3200::1", 8).getOrThrow()
+        assertTrue(trV6.contains("traceroute6 -n -m 8 -w 2 '2400:3200::1'"))
+        assertTrue(trV6.contains("ping6 -n -c 1 -W 1 -t"))
+        assertTrue(GatewayCommandBuilder.buildTracerouteScript("-h").isFailure)
+    }
+
+    @Test
+    fun dnsQueryClientBuildsAndParsesARecordPacket() {
+        val query = DnsQueryClient.buildQueryPacket(0x1234, "example.com", DnsQueryClient.TYPE_A)
+        assertEquals(0x12.toByte(), query[0])
+        assertEquals(0x34.toByte(), query[1])
+        assertEquals(7.toByte(), query[12]) // "example"
+
+        // Construct a synthetic DNS response echoing the query with 1 A record (93.184.216.34, TTL 60)
+        val resp = query.copyOf(query.size + 16)
+        resp[2] = 0x81.toByte() // QR=1, RD=1
+        resp[3] = 0x80.toByte() // RA=1, RCODE=0
+        resp[7] = 0x01.toByte() // ANCOUNT=1
+        var p = query.size
+        resp[p++] = 0xC0.toByte() // pointer to offset 12
+        resp[p++] = 0x0C.toByte()
+        resp[p++] = 0x00; resp[p++] = 0x01 // TYPE A
+        resp[p++] = 0x00; resp[p++] = 0x01 // CLASS IN
+        resp[p++] = 0x00; resp[p++] = 0x00; resp[p++] = 0x00; resp[p++] = 60 // TTL 60
+        resp[p++] = 0x00; resp[p++] = 0x04 // RDLENGTH 4
+        resp[p++] = 93.toByte(); resp[p++] = 184.toByte(); resp[p++] = 216.toByte(); resp[p] = 34.toByte()
+
+        val parsed = DnsQueryClient.parseResponsePacket(resp, expectedTxId = 0x1234, durationMs = 12)
+        assertEquals(0, parsed.rcode)
+        assertEquals("NOERROR", parsed.rcodeName)
+        assertEquals(1, parsed.records.size)
+        assertEquals("93.184.216.34", parsed.records.first().value)
+        assertEquals(60L, parsed.records.first().ttlSeconds)
     }
 }

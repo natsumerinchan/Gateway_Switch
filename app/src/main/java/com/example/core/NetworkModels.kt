@@ -68,3 +68,11 @@ data class PingResult(
     val summary: String,
     val latencyMs: Long? = null,
 )
+
+data class DiagnosticResult(
+    val target: String,
+    val methodLabel: String,
+    val success: Boolean,
+    val output: String,
+    val durationMs: Long? = null,
+)

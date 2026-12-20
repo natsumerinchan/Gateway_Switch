@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">网关切换</string>
-    <string name="app_subtitle">Root 局域网路由控制台</string>
+    <string name="app_subtitle">Android局域网路由控制台</string>
 
     <!-- Navigation -->
     <string name="nav_switchboard">切换台</string>
@@ -127,6 +127,17 @@
     <string name="tools_ping_host_label">目标 IP / 网关</string>
     <string name="tools_ping_btn">测试连通性</string>
     <string name="tools_ping_testing">检测中…</string>
+    <string name="tools_nslookup_title">DNS 解析测试 (nslookup)</string>
+    <string name="tools_nslookup_domain_label">域名 / IP（反向解析）</string>
+    <string name="tools_nslookup_server_label">指定 DNS 服务器（可选，留空用系统默认）</string>
+    <string name="tools_nslookup_btn">开始解析</string>
+    <string name="tools_nslookup_running">解析中…</string>
+    <string name="tools_traceroute_title">路由追踪 (traceroute)</string>
+    <string name="tools_traceroute_target_label">目标域名或 IP</string>
+    <string name="tools_traceroute_hops_label">最大跳数</string>
+    <string name="tools_traceroute_btn">开始追踪</string>
+    <string name="tools_traceroute_running">追踪中…</string>
+    <string name="tools_traceroute_note">提示：若系统未安装 traceroute，将自动回退到 ping/ping6 递增 TTL 探测。Root 模式下探测的是 main 路由表，普通权限下遵循应用 fwmark 策略路由表。</string>
     <string name="tools_route_dump_title">查看系统路由表</string>
     <string name="tools_route_dump_desc">通过 Root 读取当前 IPv4/IPv6 策略路由规则与默认网关表（仅只读）。</string>
     <string name="tools_route_dump_btn">读取路由表</string>

@@ -24,12 +24,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -83,12 +85,18 @@ fun ToolsScreen(
     onRestoreDhcp: () -> Unit,
     onPreviewDhcpScript: () -> Unit,
     onPingTest: (String) -> Unit,
+    onRunNslookup: (String, String) -> Unit,
+    onRunTraceroute: (String, Int) -> Unit,
     onDumpRoutes: () -> Unit,
     onCopyText: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val active = state.activeSnapshot
     var pingTarget by remember { mutableStateOf("") }
+    var nsDomain by remember { mutableStateOf("www.baidu.com") }
+    var nsServer by remember { mutableStateOf("") }
+    var traceTarget by remember { mutableStateOf("223.5.5.5") }
+    var traceMaxHops by remember { mutableStateOf(15) }
     var cidrPrefix by remember { mutableStateOf("24") }
     var subnetMask by remember { mutableStateOf("255.255.255.0") }
 
@@ -408,6 +416,271 @@ fun ToolsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // nslookup card
+        item {
+            ToolCard(
+                icon = Icons.Filled.Dns,
+                title = stringResource(R.string.tools_nslookup_title),
+            ) {
+                OutlinedTextField(
+                    value = nsDomain,
+                    onValueChange = { nsDomain = it },
+                    label = { Text(stringResource(R.string.tools_nslookup_domain_label)) },
+                    placeholder = { Text("www.baidu.com") },
+                    textStyle = MonoValueStyle,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tools_nslookup_domain_input"),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("www.baidu.com", "www.qq.com", "www.google.com").forEach { d ->
+                        AssistChip(
+                            onClick = { nsDomain = d },
+                            label = { Text(d) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = nsServer,
+                    onValueChange = { nsServer = it },
+                    label = { Text(stringResource(R.string.tools_nslookup_server_label)) },
+                    placeholder = { Text("留空则使用系统默认 DNS") },
+                    textStyle = MonoValueStyle,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tools_nslookup_server_input"),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AssistChip(
+                        onClick = { nsServer = "" },
+                        label = { Text("系统默认") },
+                    )
+                    active.ipv4DnsServers.firstOrNull()?.let { dns ->
+                        AssistChip(
+                            onClick = { nsServer = dns },
+                            label = { Text("当前 $dns") },
+                        )
+                    }
+                    if (active.ipv4Gateway.isNotBlank()) {
+                        AssistChip(
+                            onClick = { nsServer = active.ipv4Gateway },
+                            label = { Text("网关 ${active.ipv4Gateway}") },
+                        )
+                    }
+                    AssistChip(
+                        onClick = { nsServer = "223.5.5.5" },
+                        label = { Text("223.5.5.5") },
+                    )
+                    AssistChip(
+                        onClick = { nsServer = "1.1.1.1" },
+                        label = { Text("1.1.1.1") },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onRunNslookup(nsDomain, nsServer) },
+                        enabled = !state.isRunningNslookup && nsDomain.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tools_nslookup_button"),
+                    ) {
+                        if (state.isRunningNslookup) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.tools_nslookup_running))
+                        } else {
+                            Text(stringResource(R.string.tools_nslookup_btn))
+                        }
+                    }
+                    state.nslookupResult?.let { res ->
+                        IconButton(onClick = { onCopyText(res.output) }) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = stringResource(R.string.action_copy),
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = state.nslookupResult != null) {
+                    state.nslookupResult?.let { res ->
+                        val badgeColor = if (res.success) StatusSuccess else StatusError
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "${res.methodLabel}" + (res.durationMs?.let { " · $it ms" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeColor,
+                            )
+                            Surface(
+                                color = ConsoleBackground,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 80.dp, max = 260.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .verticalScroll(rememberScrollState())
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(12.dp),
+                                ) {
+                                    Text(
+                                        text = res.output,
+                                        style = MonoCodeStyle,
+                                        color = ConsoleText,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // traceroute card
+        item {
+            ToolCard(
+                icon = Icons.Filled.Timeline,
+                title = stringResource(R.string.tools_traceroute_title),
+            ) {
+                OutlinedTextField(
+                    value = traceTarget,
+                    onValueChange = { traceTarget = it },
+                    label = { Text(stringResource(R.string.tools_traceroute_target_label)) },
+                    placeholder = { Text("223.5.5.5 或 www.baidu.com") },
+                    textStyle = MonoValueStyle,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tools_traceroute_target_input"),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("223.5.5.5", "1.1.1.1", "www.baidu.com").forEach { t ->
+                        AssistChip(
+                            onClick = { traceTarget = t },
+                            label = { Text(t) },
+                        )
+                    }
+                    if (active.ipv4Gateway.isNotBlank()) {
+                        AssistChip(
+                            onClick = { traceTarget = active.ipv4Gateway },
+                            label = { Text("当前 v4 网关") },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.tools_traceroute_hops_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    listOf(8, 15, 25).forEach { h ->
+                        FilterChip(
+                            selected = traceMaxHops == h,
+                            enabled = !state.isRunningTraceroute,
+                            onClick = { traceMaxHops = h },
+                            label = { Text("$h 跳") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("tools_traceroute_hops_$h"),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onRunTraceroute(traceTarget, traceMaxHops) },
+                        enabled = !state.isRunningTraceroute && traceTarget.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tools_traceroute_button"),
+                    ) {
+                        if (state.isRunningTraceroute) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.tools_traceroute_running))
+                        } else {
+                            Text(stringResource(R.string.tools_traceroute_btn))
+                        }
+                    }
+                    state.tracerouteResult?.let { res ->
+                        IconButton(onClick = { onCopyText(res.output) }) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = stringResource(R.string.action_copy),
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = state.tracerouteResult != null) {
+                    state.tracerouteResult?.let { res ->
+                        val badgeColor = if (res.success) StatusSuccess else StatusError
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "${res.methodLabel}" + (res.durationMs?.let { " · $it ms" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeColor,
+                            )
+                            Surface(
+                                color = ConsoleBackground,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 100.dp, max = 300.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .verticalScroll(rememberScrollState())
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(12.dp),
+                                ) {
+                                    Text(
+                                        text = res.output,
+                                        style = MonoCodeStyle,
+                                        color = ConsoleText,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.tools_traceroute_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
