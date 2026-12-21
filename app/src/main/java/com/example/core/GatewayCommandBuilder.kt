@@ -15,7 +15,10 @@ object GatewayCommandBuilder {
     const val SERVICE_D_DIR = "/data/adb/service.d"
     const val SERVICE_D_SCRIPT_PATH = "/data/adb/service.d/99-gateway-switch.sh"
     const val SERVICE_D_LOG_PATH = "/data/adb/gateway-switch.log"
+    const val DEFAULT_MONITOR_SERVICE_CLASS = "com.example.service.WifiMonitorService"
+    const val DEFAULT_MONITOR_START_ACTION = "com.example.action.START_WIFI_MONITOR"
     private const val HEREDOC_EOF = "__GWSW_SERVICE_D_EOF__"
+    private val COMPONENT_ID_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
 
     fun isAutoInterface(name: String): Boolean =
         name.trim().equals(AUTO_INTERFACE, ignoreCase = true)
@@ -516,11 +519,6 @@ object GatewayCommandBuilder {
             appendLine("  ip6tables -t nat -X $NAT_CHAIN_NAME 2>/dev/null || true")
             appendLine("fi")
             appendLine("echo \"[OK] 已清理 DNS NAT 重定向规则\"")
-            appendLine("# 1.5 移除开机自动应用脚本（如存在），防止重启后再次覆盖 DHCP")
-            appendLine("if [ -f '$SERVICE_D_SCRIPT_PATH' ]; then")
-            appendLine("  rm -f '$SERVICE_D_SCRIPT_PATH'")
-            appendLine("  echo \"[OK] 已移除开机脚本: $SERVICE_D_SCRIPT_PATH\"")
-            appendLine("fi")
             if (isWifi) {
                 appendLine("# 2. 重启 Wi-Fi 以重新触发 DHCP 自动获取")
                 appendLine("svc wifi disable")
@@ -597,29 +595,6 @@ object GatewayCommandBuilder {
         return Result.success(script)
     }
 
-    private fun buildDetectWifiSsidHelper(): List<String> = listOf(
-        "detect_wifi_ssid() {",
-        "  CUR_STATUS=\"\$(cmd wifi status 2>/dev/null || true)\"",
-        "  case \"\$CUR_STATUS\" in",
-        "    *\"Wifi is not connected\"*|*\"Wifi is disabled\"*)",
-        "      echo \"\"; return ;;",
-        "  esac",
-        "  SSID=\"\$(printf '%s\\n' \"\$CUR_STATUS\" | sed -n 's/.*Wifi is connected to \"\\([^\"]*\\)\".*/\\1/p' | head -n1)\"",
-        "  if [ -n \"\$SSID\" ] && [ \"\$SSID\" != \"<unknown ssid>\" ]; then",
-        "    printf '%s' \"\$SSID\"; return",
-        "  fi",
-        "  if [ -n \"\$TARGET_IFACE\" ] && command -v iw >/dev/null 2>&1; then",
-        "    SSID=\"\$(iw dev \"\$TARGET_IFACE\" link 2>/dev/null | sed -n 's/^[[:space:]]*SSID:[[:space:]]*//p' | head -n1)\"",
-        "    if [ -n \"\$SSID\" ]; then printf '%s' \"\$SSID\"; return; fi",
-        "  fi",
-        "  if [ -n \"\$TARGET_IFACE\" ] && command -v wpa_cli >/dev/null 2>&1; then",
-        "    SSID=\"\$(wpa_cli -i \"\$TARGET_IFACE\" status 2>/dev/null | sed -n 's/^ssid=//p' | head -n1)\"",
-        "    if [ -n \"\$SSID\" ]; then printf '%s' \"\$SSID\"; return; fi",
-        "  fi",
-        "  echo \"\"",
-        "}",
-    )
-
     fun buildRouteDumpScript(interfaceName: String): String {
         val iface = interfaceName.trim().takeIf { IpValidator.isValidInterfaceName(it) } ?: "wlan0"
         return """
@@ -682,166 +657,91 @@ object GatewayCommandBuilder {
     }
 
     /**
-     * Builds a self-contained Magisk / KernelSU / APatch `service.d` boot script.
+     * Builds a self-contained Magisk / KernelSU / APatch `service.d` fallback boot script.
+     * Instead of applying static gateway/DNS rules directly, it waits for boot completion
+     * and starts the app's background Wi-Fi monitor service (serving as a fallback when OEM
+     * auto-start blocks `BOOT_COMPLETED`).
      * Execution runs inside a background subshell so boot completion is never blocked.
-     * `knownNetId` is intentionally omitted so Android's freshly assigned post-boot netId is detected dynamically.
      */
     fun buildServiceDBootScript(
-        profile: GatewayProfile,
-        delaySeconds: Int,
-        existingIpv4Dns: List<String> = emptyList(),
-        existingIpv6Dns: List<String> = emptyList(),
+        packageName: String,
+        serviceClassName: String = DEFAULT_MONITOR_SERVICE_CLASS,
+        startAction: String = DEFAULT_MONITOR_START_ACTION,
+        delaySeconds: Int = 15,
     ): Result<String> {
-        val applyResult = buildApplyScript(
-            profile = profile,
-            knownNetId = null,
-            existingIpv4Dns = existingIpv4Dns,
-            existingIpv6Dns = existingIpv6Dns,
-        )
-        if (applyResult.isFailure) return applyResult
+        val cleanPkg = packageName.trim()
+        val cleanSvc = serviceClassName.trim()
+        val cleanAction = startAction.trim()
+        if (!COMPONENT_ID_REGEX.matches(cleanPkg)) {
+            return Result.failure(IllegalArgumentException("包名格式无效：$cleanPkg"))
+        }
+        if (!COMPONENT_ID_REGEX.matches(cleanSvc)) {
+            return Result.failure(IllegalArgumentException("服务类名格式无效：$cleanSvc"))
+        }
+        if (!COMPONENT_ID_REGEX.matches(cleanAction)) {
+            return Result.failure(IllegalArgumentException("启动 Action 格式无效：$cleanAction"))
+        }
 
         val safeDelay = delaySeconds.coerceIn(5, 120)
-        val safeNameComment = profile.name.replace("\n", " ").replace("\r", " ")
-        val safeNameSingleQuoted = safeNameComment.replace("'", "'\"'\"'")
-        val selectedIfaces = IpValidator.parseInterfaceList(profile.interfaceName)
-        val isAuto = isAutoInterface(profile.interfaceName)
-        val isMulti = !isAuto && selectedIfaces.size > 1
-        val iface = selectedIfaces.first()
-        val applyBody = applyResult.getOrThrow()
-            .lineSequence()
-            .filterNot { it == "#!/system/bin/sh" }
-            .joinToString("\n")
+        val quotedPkg = shellSingleQuote(cleanPkg)
+        val quotedComponent = shellSingleQuote("$cleanPkg/$cleanSvc")
+        val quotedAction = shellSingleQuote(cleanAction)
 
-        val ifaceComment = when {
-            isAuto -> "自动检测 ($AUTO_INTERFACE)"
-            isMulti -> selectedIfaces.joinToString(", ")
-            else -> iface
-        }
         val script = buildString {
             appendLine("#!/system/bin/sh")
-            appendLine("# 由「网关切换」自动生成，供 Magisk / KernelSU / APatch service.d 开机执行")
-            appendLine("# 方案: $safeNameComment | 接口: $ifaceComment | 延迟: ${safeDelay}s")
+            appendLine("# 由「网关切换器」自动生成，供 Magisk / KernelSU / APatch service.d 开机拉起应用后台")
+            appendLine("# 作用: 作为系统自启动失效时的保底措施；连上 Wi-Fi 后由应用自动匹配方案或恢复 DHCP")
+            appendLine("# 目标服务: $cleanPkg/$cleanSvc | 延迟: ${safeDelay}s")
             appendLine("export PATH=\"/system/bin:/system/xbin:/vendor/bin:\$PATH\"")
-            appendLine("if [ -x /system/bin/ip ]; then")
-            appendLine("  ip() { /system/bin/ip \"\$@\"; }")
-            appendLine("fi")
             appendLine("LOG_FILE='$SERVICE_D_LOG_PATH'")
             appendLine("BOOT_DELAY=$safeDelay")
-            when {
-                isAuto -> {
-                    buildDetectActiveLanIfaceHelper().forEach { appendLine(it) }
-                    appendLine("TARGET_IFACE=''")
-                }
-                isMulti -> {
-                    appendLine("TARGET_IFACES='${selectedIfaces.joinToString(" ")}'")
-                    appendLine("TARGET_IFACE=''")
-                }
-                else -> {
-                    appendLine("TARGET_IFACE='$iface'")
-                }
-            }
-            val matchedSsids = if (profile.wifiSsidMatchEnabled) {
-                IpValidator.parseSsidList(profile.matchedWifiSsids)
-                    .filter { IpValidator.isValidWifiSsid(it) }
-            } else {
-                emptyList()
-            }
-            if (matchedSsids.isNotEmpty()) {
-                buildDetectWifiSsidHelper().forEach { appendLine(it) }
-                appendLine("ssid_matches() {")
-                appendLine("  case \"\$1\" in")
-                val pattern = matchedSsids.joinToString("|") { shellSingleQuote(it) }
-                appendLine("    $pattern) return 0 ;;")
-                appendLine("    *) return 1 ;;")
-                appendLine("  esac")
-                appendLine("}")
-            }
+            appendLine("TARGET_PKG=$quotedPkg")
+            appendLine("TARGET_COMPONENT=$quotedComponent")
+            appendLine("START_ACTION=$quotedAction")
             appendLine("")
             appendLine("(")
-            appendLine("  printf '=== [%s] 开机自动应用开始: %s ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" '$safeNameSingleQuoted'")
+            appendLine("  printf '=== [%s] 开机拉起后台监听开始 ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\"")
             appendLine("  # 1. 等待系统开机完成")
             appendLine("  WAIT_BOOT=0")
             appendLine("  while [ \"\$(getprop sys.boot_completed)\" != \"1\" ] && [ \"\$WAIT_BOOT\" -lt 120 ]; do")
             appendLine("    sleep 2")
             appendLine("    WAIT_BOOT=\$((WAIT_BOOT + 2))")
             appendLine("  done")
-            appendLine("  # 2. 按用户设置延迟等待网络栈稳定")
+            appendLine("  # 2. 按用户设置延迟等待系统服务稳定")
             appendLine("  sleep \"\$BOOT_DELAY\"")
-            when {
-                isAuto -> {
-                    appendLine("  # 3. 动态探测并等待活跃局域网网卡出现并 UP（最多 40 秒，兼容任意网卡名）")
-                    appendLine("  WAIT_IF=0")
-                    appendLine("  while [ \"\$WAIT_IF\" -lt 40 ]; do")
-                    appendLine("    CAND_IF=\"\$(detect_active_lan_iface)\"")
-                    appendLine("    if [ -n \"\$CAND_IF\" ] && ip link show dev \"\$CAND_IF\" 2>/dev/null | grep -q 'UP'; then")
-                    appendLine("      TARGET_IFACE=\"\$CAND_IF\"")
-                    appendLine("      break")
-                    appendLine("    fi")
-                    appendLine("    sleep 2")
-                    appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
-                    appendLine("  done")
-                    appendLine("  echo \"[INFO] 开机探测到的活跃网卡: \${TARGET_IFACE:-暂未就绪}\"")
-                }
-                isMulti -> {
-                    appendLine("  # 3. 轮询等待任一勾选网卡出现并 UP（最多 40 秒）")
-                    appendLine("  WAIT_IF=0")
-                    appendLine("  while [ \"\$WAIT_IF\" -lt 40 ]; do")
-                    appendLine("    for CAND_IF in \$TARGET_IFACES; do")
-                    appendLine("      if ip link show dev \"\$CAND_IF\" 2>/dev/null | grep -q 'UP'; then")
-                    appendLine("        TARGET_IFACE=\"\$CAND_IF\"")
-                    appendLine("        break 2")
-                    appendLine("      fi")
-                    appendLine("    done")
-                    appendLine("    sleep 2")
-                    appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
-                    appendLine("  done")
-                    appendLine("  echo \"[INFO] 开机就绪的首个目标网卡: \${TARGET_IFACE:-暂未就绪}\"")
-                }
-                else -> {
-                    appendLine("  # 3. 轮询等待目标网卡出现并 UP（最多 30 秒）")
-                    appendLine("  WAIT_IF=0")
-                    appendLine("  while [ \"\$WAIT_IF\" -lt 30 ]; do")
-                    appendLine("    if ip link show dev \"\$TARGET_IFACE\" 2>/dev/null | grep -q 'UP'; then")
-                    appendLine("      break")
-                    appendLine("    fi")
-                    appendLine("    sleep 2")
-                    appendLine("    WAIT_IF=\$((WAIT_IF + 2))")
-                    appendLine("  done")
-                }
-            }
-            appendLine("  # 4. 简要等待 Android netd 创建策略路由表（最多 10 秒）")
-            appendLine("  WAIT_TBL=0")
-            appendLine("  while [ -n \"\$TARGET_IFACE\" ] && [ \"\$WAIT_TBL\" -lt 10 ]; do")
-            appendLine("    if ip rule show 2>/dev/null | grep -qE \"oif \$TARGET_IFACE( |\$)|lookup \$TARGET_IFACE( |\$)\"; then")
+            appendLine("  # 3. 等待 PackageManager 就绪且应用已挂载（最多 30 秒）")
+            appendLine("  WAIT_PM=0")
+            appendLine("  while [ \"\$WAIT_PM\" -lt 30 ]; do")
+            appendLine("    if pm path \"\$TARGET_PKG\" >/dev/null 2>&1; then")
             appendLine("      break")
             appendLine("    fi")
             appendLine("    sleep 2")
-            appendLine("    WAIT_TBL=\$((WAIT_TBL + 2))")
+            appendLine("    WAIT_PM=\$((WAIT_PM + 2))")
             appendLine("  done")
-            if (profile.wifiSsidMatchEnabled && IpValidator.parseSsidList(profile.matchedWifiSsids).isNotEmpty()) {
-                appendLine("  # 4.5 检查当前 Wi-Fi 名称（SSID）是否匹配方案要求")
-                appendLine("  WAIT_SSID=0")
-                appendLine("  CUR_SSID=\"\"")
-                appendLine("  while [ \"\$WAIT_SSID\" -lt 16 ]; do")
-                appendLine("    CUR_SSID=\"\$(detect_wifi_ssid)\"")
-                appendLine("    if [ -n \"\$CUR_SSID\" ] && ssid_matches \"\$CUR_SSID\"; then")
-                appendLine("      break")
-                appendLine("    fi")
-                appendLine("    sleep 2")
-                appendLine("    WAIT_SSID=\$((WAIT_SSID + 2))")
-                appendLine("  done")
-                appendLine("  if [ -z \"\$CUR_SSID\" ] || ! ssid_matches \"\$CUR_SSID\"; then")
-                appendLine("    echo \"[INFO] 当前 Wi-Fi (\${CUR_SSID:-未连接}) 未匹配方案限定名称，跳过自动应用\"")
-                appendLine("    printf '=== [%s] 执行结束 (skipped) ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\"")
-                appendLine("    exit 0")
-                appendLine("  fi")
-                appendLine("  echo \"[OK] Wi-Fi 名称匹配成功: \$CUR_SSID\"")
-            }
-            appendLine("  # 5. 在独立子 Shell 中执行方案切换（确保即使出错也能记录退出码）")
-            appendLine("  (")
-            appendLine(applyBody)
-            appendLine("  )")
-            appendLine("  RC=\$?")
+            appendLine("  # 4. 以 Root 调用 am 拉起后台 Wi-Fi 监测前台服务（最多重试 3 次）")
+            appendLine("  ATTEMPT=1")
+            appendLine("  RC=1")
+            appendLine("  while [ \"\$ATTEMPT\" -le 3 ]; do")
+            appendLine("    echo \"[INFO] 第 \$ATTEMPT 次尝试启动后台服务: \$TARGET_COMPONENT\"")
+            appendLine("    OUT=\"\$(am start-foreground-service --user 0 -n \"\$TARGET_COMPONENT\" -a \"\$START_ACTION\" 2>&1)\"")
+            appendLine("    RC=\$?")
+            appendLine("    if [ \"\$RC\" -eq 0 ]; then")
+            appendLine("      [ -n \"\$OUT\" ] && printf '%s\\n' \"\$OUT\"")
+            appendLine("      echo \"[OK] 已通过 start-foreground-service 启动后台监听服务\"")
+            appendLine("      break")
+            appendLine("    fi")
+            appendLine("    echo \"[WARN] start-foreground-service 返回 rc=\$RC: \$OUT\"")
+            appendLine("    OUT_FALLBACK=\"\$(am startservice --user 0 -n \"\$TARGET_COMPONENT\" -a \"\$START_ACTION\" 2>&1)\"")
+            appendLine("    RC=\$?")
+            appendLine("    if [ \"\$RC\" -eq 0 ]; then")
+            appendLine("      [ -n \"\$OUT_FALLBACK\" ] && printf '%s\\n' \"\$OUT_FALLBACK\"")
+            appendLine("      echo \"[OK] 已通过 startservice 启动后台监听服务\"")
+            appendLine("      break")
+            appendLine("    fi")
+            appendLine("    echo \"[WARN] startservice 返回 rc=\$RC: \$OUT_FALLBACK\"")
+            appendLine("    ATTEMPT=\$((ATTEMPT + 1))")
+            appendLine("    [ \"\$ATTEMPT\" -le 3 ] && sleep 3")
+            appendLine("  done")
             appendLine("  printf '=== [%s] 执行结束 (rc=%s) ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" \"\$RC\"")
             appendLine(") >\"\$LOG_FILE\" 2>&1 &")
         }.trimEnd()

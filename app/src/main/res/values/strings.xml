@@ -6,6 +6,7 @@
     <string name="nav_switchboard">切换面板</string>
     <string name="nav_logs">日志</string>
     <string name="nav_tools">工具</string>
+    <string name="nav_settings">设置</string>
     <string name="nav_about">关于</string>
 
     <!-- Root status -->
@@ -98,7 +99,7 @@
     <string name="editor_wifi_auto_dhcp_desc">断开匹配 Wi-Fi 时自动清理 DNS NAT 覆盖规则（不强开 Wi-Fi）；切换至其他未匹配 Wi-Fi 时自动重新获取 DHCP</string>
     <string name="editor_wifi_match_note">说明：已获 Root 权限时通过系统命令读取 Wi-Fi 名称，无需授予定位权限。区分大小写，支持空格与中文 SSID。</string>
     <string name="editor_wifi_keepalive_hint_title">建议开启后台保活与自启权限</string>
-    <string name="editor_wifi_keepalive_hint_desc">检测到后台常驻监测或忽略电池优化尚未开启。为确保熄屏、清理后台或重启后仍能自动匹配 Wi-Fi 并断连恢复 DHCP，请前往“工具 → 后台保活与自启权限”完成设置。</string>
+    <string name="editor_wifi_keepalive_hint_desc">检测到后台常驻监测或忽略电池优化尚未开启。为确保熄屏、清理后台或重启后仍能自动匹配 Wi-Fi 并断连恢复 DHCP，请前往“设置 → 后台保活与自启权限”完成设置。</string>
     <string name="editor_wifi_keepalive_hint_btn">去设置</string>
 
     <!-- Dialogs & messages -->
@@ -129,19 +130,18 @@
 
     <!-- Tools -->
     <string name="tools_title">网络工具与诊断</string>
+    <string name="settings_title">设置</string>
     <string name="tools_root_card_title">Root 运行环境</string>
     <string name="tools_check_root_btn">重新检测 su</string>
-    <string name="tools_boot_card_title">开机自动应用上次方案</string>
-    <string name="tools_boot_switch_title">写入 /data/adb/service.d/ 开机脚本</string>
-    <string name="tools_boot_switch_desc">将当前方案生成为可执行脚本放入 /data/adb/service.d/99-gateway-switch.sh，由 Magisk / KernelSU / APatch 在开机时原生以 Root 后台执行，不受应用保活与系统广播限制。</string>
+    <string name="tools_boot_card_title">开机拉起应用后台（保底自启）</string>
+    <string name="tools_boot_switch_title">写入 /data/adb/service.d/ 保底脚本</string>
+    <string name="tools_boot_switch_desc">将轻量脚本写入 /data/adb/service.d/99-gateway-switch.sh，开机后由 Magisk / KernelSU / APatch 以 Root 调用 am 拉起本应用后台监听服务（作为系统自启动失效时的保底措施）；连上 Wi-Fi 后由应用自动应用匹配方案。</string>
     <string name="tools_boot_delay_label">开机完成后等待时间</string>
-    <string name="tools_boot_no_target">尚未应用过方案，请先在切换台成功应用一次后会自动写入脚本。</string>
-    <string name="tools_boot_target">将写入方案：%1$s（%2$s）</string>
-    <string name="tools_boot_status_installed">已就绪 · 脚本已写入并赋权 (0755)</string>
+    <string name="tools_boot_status_installed">已就绪 · 开机将自动拉起后台监听服务 (0755)</string>
     <string name="tools_boot_status_missing">尚未写入 /data/adb/service.d/</string>
     <string name="tools_boot_preview_btn">预览脚本</string>
     <string name="tools_boot_log_btn">开机日志</string>
-    <string name="tools_boot_sync_note">提示：脚本在子 Shell 后台等待系统与网卡就绪后执行，不会阻塞开机；执行日志输出至 /data/adb/gateway-switch.log。恢复 DHCP 时会自动移除该脚本。</string>
+    <string name="tools_boot_sync_note">提示：脚本在子 Shell 后台等待系统与包管理器就绪后拉起应用后台，不直接修改网关/DNS 也不阻塞开机；执行日志输出至 /data/adb/gateway-switch.log。恢复 DHCP 不会移除此脚本。</string>
     <string name="tools_bg_card_title">后台保活与自启权限</string>
     <string name="tools_bg_monitor_title">后台常驻 Wi-Fi 监测服务</string>
     <string name="tools_bg_monitor_desc">启用前台服务持续监听 Wi-Fi 连接变化，支持熄屏/后台自动匹配方案与断连恢复 DHCP，并在设备重启后自动恢复监听。</string>
@@ -162,7 +162,7 @@
     <string name="tools_bg_autostart_desc">请允许本应用“自启动 / 关联启动 / 完全允许后台行为”，如页面未自动跳转可点击“应用详情”手动进入。</string>
     <string name="tools_bg_autostart_btn">自启设置</string>
     <string name="tools_bg_app_details_btn">应用详情</string>
-    <string name="tools_bg_note">提示：国产定制系统（ColorOS / HyperOS / HarmonyOS / OriginOS 等）除以上开关外，建议在“最近任务”界面将本应用卡片加锁，降低被一键清理的概率。开机后若使用 /data/adb/service.d/ 脚本，仍由 Root 框架原生执行，不受后台策略影响。</string>
+    <string name="tools_bg_note">提示：国产定制系统（ColorOS / HyperOS / HarmonyOS / OriginOS 等）除以上开关外，建议在“最近任务”界面将本应用卡片加锁，降低被一键清理的概率。若系统自启动仍被拦截，可同时开启上方 /data/adb/service.d/ 保底脚本，由 Root 框架在开机后拉起后台监听服务。</string>
     <string name="tools_bg_open_settings_failed">无法直接打开对应设置页面，请在系统设置中手动查找</string>
     <string name="tools_bg_notify_denied">未授予通知权限，后台服务仍可运行但状态栏可能不显示通知</string>
 
@@ -211,8 +211,8 @@
     <string name="about_feature_switch_desc">支持 auto 共用模式及多网卡勾选，兼容任意网卡命名，严格校验所有输入防止命令注入。</string>
     <string name="about_feature_inspect_title">内核态观测与双栈诊断</string>
     <string name="about_feature_inspect_desc">实时读取内核路由与全部 IPv6 地址（公网、临时、ULA、链路本地），内置 ping / nslookup / traceroute / 路由表查看。</string>
-    <string name="about_feature_boot_title">开机自启与一键恢复 DHCP</string>
-    <string name="about_feature_boot_desc">支持生成 Magisk / KernelSU / APatch service.d 脚本，恢复 DHCP 时自动清理 DNS NAT 规则与开机脚本。</string>
+    <string name="about_feature_boot_title">后台自动切换与保底自启</string>
+    <string name="about_feature_boot_desc">连上匹配 Wi-Fi 后自动应用方案、断连恢复 DHCP，并支持写入 Magisk / KernelSU / APatch service.d 保底脚本开机拉起应用后台。</string>
     <string name="about_feature_logs_title">完整执行审计</string>
     <string name="about_feature_logs_desc">本地记录每次切换与重置的脚本、输出、退出码与耗时，界面内容均可长按自由复制。</string>
     <string name="about_repo_title">开源项目地址</string>

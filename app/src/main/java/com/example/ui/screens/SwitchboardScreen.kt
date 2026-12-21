@@ -241,7 +241,6 @@ fun SwitchboardScreen(
                     profile = profile,
                     activeInterfaceName = state.activeSnapshot.interfaceName,
                     currentWifiSsid = state.currentWifiSsid,
-                    autoApplyOnBoot = state.isBootScriptInstalled,
                     isApplying = state.applyingProfileId == profile.id,
                     isBusy = state.applyingProfileId != null || state.isRestoringDhcp,
                     onApply = { onApplyProfile(profile) },
@@ -942,7 +941,6 @@ private fun GatewayProfileCard(
     profile: GatewayProfile,
     activeInterfaceName: String,
     currentWifiSsid: String?,
-    autoApplyOnBoot: Boolean,
     isApplying: Boolean,
     isBusy: Boolean,
     onApply: () -> Unit,
@@ -1087,12 +1085,6 @@ private fun GatewayProfileCard(
             ) {
                 if (profile.isLastApplied) {
                     SmallTagPill(text = stringResource(R.string.badge_applied), color = StatusSuccess)
-                    if (autoApplyOnBoot) {
-                        SmallTagPill(
-                            text = stringResource(R.string.badge_boot_auto_apply),
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
-                    }
                 }
                 val ifaceList = IpValidator.parseInterfaceList(profile.interfaceName)
                 val ifaceBadge = when {

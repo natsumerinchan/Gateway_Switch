@@ -185,18 +185,6 @@ object WifiAutomationCoordinator {
         if (result.isSuccess) {
             repository.markApplied(profile.id)
             lastAutoAppliedSsid = matchedSsid
-            if (preferences.autoApplyOnBoot) {
-                GatewayCommandBuilder.buildServiceDBootScript(
-                    profile = profile,
-                    delaySeconds = preferences.bootDelaySeconds,
-                    existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
-                    existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
-                ).getOrNull()?.let { bootScript ->
-                    GatewayCommandBuilder.buildInstallServiceDScript(bootScript).getOrNull()?.let { install ->
-                        rootShell.execute(install, timeoutSeconds = 12)
-                    }
-                }
-            }
             _events.tryEmit(WifiAutomationEvent.Applied(profile.id, targetIface, matchedSsid))
             _events.tryEmit(WifiAutomationEvent.Toast("匹配 Wi-Fi「$matchedSsid」已自动切换至：${profile.name}"))
         } else {

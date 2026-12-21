@@ -45,6 +45,7 @@ enum class AppTab {
     SWITCHBOARD,
     LOGS,
     TOOLS,
+    SETTINGS,
     ABOUT,
 }
 
@@ -394,17 +395,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             preferences.autoApplyOnBoot = true
             ephemeral.update { it.copy(autoApplyOnBoot = true) }
-            val lastProfile = uiState.value.lastAppliedProfile
-            if (lastProfile != null) {
-                viewModelScope.launch {
-                    val ok = installOrUpdateBootScript(lastProfile, emitToast = true)
-                    if (!ok) {
-                        preferences.autoApplyOnBoot = false
-                        ephemeral.update { it.copy(autoApplyOnBoot = false) }
-                    }
+            viewModelScope.launch {
+                val ok = installOrUpdateBootScript(emitToast = true)
+                if (!ok) {
+                    preferences.autoApplyOnBoot = false
+                    ephemeral.update { it.copy(autoApplyOnBoot = false) }
                 }
-            } else {
-                _toastMessage.tryEmit("已开启开机自启，请先在切换台应用一次方案后自动写入脚本")
             }
         } else {
             preferences.autoApplyOnBoot = false
@@ -415,7 +411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 ephemeral.update { it.copy(isBootScriptInstalled = false) }
-                _toastMessage.tryEmit("已关闭开机自动应用")
+                _toastMessage.tryEmit("已关闭 service.d 开机拉起后台")
             }
         }
     }
@@ -427,36 +423,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         preferences.bootDelaySeconds = clamped
         ephemeral.update { it.copy(bootDelaySeconds = clamped) }
-        val lastProfile = uiState.value.lastAppliedProfile
         if (ephemeral.value.autoApplyOnBoot &&
-            lastProfile != null &&
             ephemeral.value.rootStatus == RootStatus.GRANTED
         ) {
             viewModelScope.launch {
-                installOrUpdateBootScript(lastProfile, emitToast = true)
+                installOrUpdateBootScript(emitToast = true)
             }
         }
     }
 
     fun previewBootScript() {
-        val profile = uiState.value.lastAppliedProfile
-        if (profile == null) {
-            _toastMessage.tryEmit("尚未应用过方案，请先在切换台应用一次方案后再预览")
-            return
-        }
-        val targetIface = resolveTargetInterface(profile)
-        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
+        val app = getApplication<Application>()
         val result = GatewayCommandBuilder.buildServiceDBootScript(
-            profile = profile,
+            packageName = app.packageName,
+            serviceClassName = WifiMonitorService::class.java.name,
+            startAction = WifiMonitorService.ACTION_START,
             delaySeconds = ephemeral.value.bootDelaySeconds,
-            existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
-            existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
         )
         if (result.isSuccess) {
             ephemeral.update {
                 it.copy(
                     scriptPreview = ScriptPreviewState(
-                        title = "开机脚本 · ${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}",
+                        title = "开机拉起脚本 · ${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}",
                         script = result.getOrThrow(),
                     ),
                 )
@@ -520,17 +508,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun installOrUpdateBootScript(
-        profile: GatewayProfile,
-        emitToast: Boolean,
-    ): Boolean {
-        val targetIface = resolveTargetInterface(profile)
-        val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
+    private suspend fun installOrUpdateBootScript(emitToast: Boolean): Boolean {
+        val app = getApplication<Application>()
         val bootScriptResult = GatewayCommandBuilder.buildServiceDBootScript(
-            profile = profile,
+            packageName = app.packageName,
+            serviceClassName = WifiMonitorService::class.java.name,
+            startAction = WifiMonitorService.ACTION_START,
             delaySeconds = ephemeral.value.bootDelaySeconds,
-            existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
-            existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
         )
         if (bootScriptResult.isFailure) {
             if (emitToast) {
@@ -548,12 +532,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ephemeral.update { it.copy(isUpdatingBootScript = true) }
         val shellResult = rootShell.execute(installResult.getOrThrow(), timeoutSeconds = 12)
         repository.recordExecutionLog(
-            profileName = "写入开机脚本 · ${profile.name}",
-            interfaceName = if (GatewayCommandBuilder.isAutoInterface(profile.interfaceName)) {
-                GatewayCommandBuilder.AUTO_INTERFACE
-            } else {
-                profile.interfaceName
-            },
+            profileName = "写入开机拉起后台脚本",
+            interfaceName = "service.d",
             result = shellResult,
         )
         val ok = shellResult.isSuccess
@@ -938,15 +918,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.markApplied(profile.id)
                 WifiAutomationCoordinator.markAppliedManually(matchedSsid)
                 ephemeral.update { it.copy(selectedInterfaceName = targetIface) }
-                if (ephemeral.value.autoApplyOnBoot) {
-                    val synced = installOrUpdateBootScript(profile, emitToast = false)
-                    _toastMessage.tryEmit(
-                        if (synced) "已切换至：${profile.name}，并已同步开机脚本"
-                        else "已切换至：${profile.name}（开机脚本同步失败，请查看日志）",
-                    )
-                } else {
-                    _toastMessage.tryEmit("已切换至：${profile.name}（${result.durationMs} ms）")
-                }
+                _toastMessage.tryEmit("已切换至：${profile.name}（${result.durationMs} ms）")
                 delay(400)
                 refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)
             } else {
@@ -984,7 +956,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (result.isSuccess) {
                 WifiAutomationCoordinator.markManualDhcpRestored(ephemeral.value.currentWifiSsid)
                 repository.clearAppliedFlags()
-                ephemeral.update { it.copy(isBootScriptInstalled = false) }
                 _toastMessage.tryEmit("已触发 $iface 恢复 DHCP")
                 delay(1500)
                 refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)

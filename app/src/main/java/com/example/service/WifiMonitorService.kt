@@ -76,6 +76,9 @@ class WifiMonitorService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_START && !preferences.backgroundWifiMonitorEnabled) {
+            preferences.backgroundWifiMonitorEnabled = true
+        }
         startForegroundCompat(buildNotification(getString(R.string.service_notification_running)))
         scheduleEvaluate(initialDelayMs = 300L)
         return START_STICKY

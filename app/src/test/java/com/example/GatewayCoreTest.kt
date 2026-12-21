@@ -147,37 +147,52 @@ class GatewayCoreTest {
         val script = GatewayCommandBuilder.buildRestoreDhcpScript("eth0").getOrThrow()
         assertTrue(script.contains("iptables -t nat -X GWSW_DNS"))
         assertTrue(script.contains("ip6tables -t nat -X GWSW_DNS"))
-        assertTrue(script.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
+        assertFalse(script.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
         assertTrue(script.contains("/data/misc/apexdata/com.android.ethernet/ipconfig.txt"))
         assertTrue(script.contains("rm -f \"\$CFG\""))
     }
 
     @Test
-    fun serviceDBootScriptRunsInBackgroundAndInstallsSafely() {
-        val profile = GatewayProfile(
-            name = "旁路由 \"测试\" \$(id)",
-            interfaceName = "eth0",
-            keepCurrentIpv4 = false,
-            ipv4Address = "192.168.1.2",
-            ipv4Prefix = 24,
-            ipv4Gateway = "192.168.1.10",
-            ipv4Dns = "192.168.1.10",
-        )
+    fun serviceDBootScriptLaunchesBackgroundServiceSafely() {
         val bootScript = GatewayCommandBuilder.buildServiceDBootScript(
-            profile = profile,
+            packageName = "com.aistudio.gatewayswitch.rkpwzm",
             delaySeconds = 15,
         ).getOrThrow()
 
         assertTrue(bootScript.startsWith("#!/system/bin/sh"))
-        assertTrue(bootScript.contains("ip() { /system/bin/ip \"\$@\"; }"))
-        assertTrue(bootScript.contains("/data/misc/net/rt_tables"))
         assertTrue(bootScript.contains("BOOT_DELAY=15"))
         assertTrue(bootScript.contains("sys.boot_completed"))
+        assertTrue(bootScript.contains("pm path \"\$TARGET_PKG\""))
+        assertTrue(bootScript.contains("TARGET_PKG='com.aistudio.gatewayswitch.rkpwzm'"))
+        assertTrue(
+            bootScript.contains(
+                "TARGET_COMPONENT='com.aistudio.gatewayswitch.rkpwzm/${GatewayCommandBuilder.DEFAULT_MONITOR_SERVICE_CLASS}'",
+            ),
+        )
+        assertTrue(bootScript.contains("START_ACTION='${GatewayCommandBuilder.DEFAULT_MONITOR_START_ACTION}'"))
+        assertTrue(bootScript.contains("am start-foreground-service --user 0 -n \"\$TARGET_COMPONENT\" -a \"\$START_ACTION\""))
+        assertTrue(bootScript.contains("am startservice --user 0 -n \"\$TARGET_COMPONENT\" -a \"\$START_ACTION\""))
         assertTrue(bootScript.contains("LOG_FILE='${GatewayCommandBuilder.SERVICE_D_LOG_PATH}'"))
         assertTrue(bootScript.contains(") >\"\$LOG_FILE\" 2>&1 &"))
-        assertTrue(bootScript.contains("NETID=\"\""))
-        assertTrue(bootScript.contains("printf '=== [%s] 开机自动应用开始: %s ===\\n'"))
-        assertTrue(bootScript.contains("'旁路由 \"测试\" \$(id)'"))
+        assertFalse(bootScript.contains("ip route"))
+        assertFalse(bootScript.contains("GWSW_DNS"))
+
+        // Reject shell injection in identifiers
+        assertTrue(
+            GatewayCommandBuilder.buildServiceDBootScript("com.example;id").isFailure,
+        )
+        assertTrue(
+            GatewayCommandBuilder.buildServiceDBootScript(
+                packageName = "com.example.app",
+                serviceClassName = "com.example.Svc && reboot",
+            ).isFailure,
+        )
+        assertTrue(
+            GatewayCommandBuilder.buildServiceDBootScript(
+                packageName = "com.example.app",
+                startAction = "bad action",
+            ).isFailure,
+        )
 
         val installScript = GatewayCommandBuilder.buildInstallServiceDScript(bootScript).getOrThrow()
         assertTrue(installScript.contains("mkdir -p '${GatewayCommandBuilder.SERVICE_D_DIR}'"))
@@ -304,13 +319,7 @@ class GatewayCoreTest {
             GatewayCommandBuilder.buildApplyScript(autoProfile, overrideInterfaceName = "auto").isFailure,
         )
 
-        // 4. Boot service.d script stays dynamic for auto profile
-        val bootScript = GatewayCommandBuilder.buildServiceDBootScript(autoProfile, delaySeconds = 15).getOrThrow()
-        assertTrue(bootScript.contains("自动检测 (auto)"))
-        assertTrue(bootScript.contains("CAND_IF=\"\$(detect_active_lan_iface)\""))
-        assertTrue(bootScript.contains("TARGET_IFACE=\"\$CAND_IF\""))
-
-        // 5. Restore DHCP treats non-wlan* wireless names as Wi-Fi
+        // 4. Restore DHCP treats non-wlan* wireless names as Wi-Fi
         val wlpRestore = GatewayCommandBuilder.buildRestoreDhcpScript("wlp2s0").getOrThrow()
         assertTrue(wlpRestore.contains("svc wifi disable"))
         assertTrue(wlpRestore.contains("svc wifi enable"))
@@ -406,12 +415,6 @@ class GatewayCoreTest {
         assertTrue(applyScript.contains("if [ \"\$NEED_NAT_DNS\" -ne 0 ]; then"))
         // Should NOT reuse single knownNetId across multiple interfaces
         assertFalse(applyScript.contains("NETID=\"105\""))
-
-        // 5. Boot script waits for any checked interface to come UP
-        val bootScript = GatewayCommandBuilder.buildServiceDBootScript(multi, delaySeconds = 10).getOrThrow()
-        assertTrue(bootScript.contains("接口: wlan0, enx00e04c680123"))
-        assertTrue(bootScript.contains("TARGET_IFACES='wlan0 enx00e04c680123'"))
-        assertTrue(bootScript.contains("break 2"))
     }
 
     @Test
@@ -565,13 +568,6 @@ class GatewayCoreTest {
         assertTrue(switchScript.contains("svc wifi disable"))
         assertTrue(switchScript.contains("svc wifi enable"))
         assertFalse(switchScript.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
-
-        // service.d boot script guards execution with single-quote-escaped SSID matching
-        val bootScript = GatewayCommandBuilder.buildServiceDBootScript(matchedProfile, delaySeconds = 10).getOrThrow()
-        assertTrue(bootScript.contains("detect_wifi_ssid()"))
-        assertTrue(bootScript.contains("ssid_matches()"))
-        assertTrue(bootScript.contains("'Home'|'Home'\\''s 5G')"))
-        assertTrue(bootScript.contains("跳过自动应用"))
     }
 }
 
