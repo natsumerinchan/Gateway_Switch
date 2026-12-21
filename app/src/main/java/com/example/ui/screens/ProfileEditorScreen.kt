@@ -47,8 +47,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -81,6 +83,9 @@ fun ProfileEditorScreen(
     initial: GatewayProfile,
     availableInterfaces: List<InterfaceSnapshot>,
     currentSnapshot: InterfaceSnapshot,
+    currentWifiSsid: String? = null,
+    showBackgroundKeepAliveHint: Boolean = false,
+    onOpenKeepAliveSettings: (() -> Unit)? = null,
     onSave: (GatewayProfile) -> Unit,
     onPreviewScript: (GatewayProfile) -> Unit,
     onCancel: () -> Unit,
@@ -98,6 +103,9 @@ fun ProfileEditorScreen(
     var ipv6Enabled by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.ipv6Enabled) }
     var ipv6Gateway by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.ipv6Gateway) }
     var ipv6Dns by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.ipv6Dns) }
+    var wifiSsidMatchEnabled by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.wifiSsidMatchEnabled) }
+    var matchedWifiSsids by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.matchedWifiSsids) }
+    var autoRestoreDhcpOnDisconnect by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.autoRestoreDhcpOnDisconnect) }
     var colorTag by remember(initial.id, initial.updatedAt) { mutableIntStateOf(initial.colorTag) }
     var validationErrors by remember { mutableStateOf<List<String>>(emptyList()) }
 
@@ -114,6 +122,9 @@ fun ProfileEditorScreen(
             ipv6Enabled = ipv6Enabled,
             ipv6Gateway = ipv6Gateway.trim(),
             ipv6Dns = ipv6Dns.trim(),
+            wifiSsidMatchEnabled = wifiSsidMatchEnabled,
+            matchedWifiSsids = matchedWifiSsids.trim(),
+            autoRestoreDhcpOnDisconnect = wifiSsidMatchEnabled && autoRestoreDhcpOnDisconnect,
             colorTag = colorTag,
         )
     }
@@ -614,6 +625,140 @@ fun ProfileEditorScreen(
                                         onClick = { ipv6Dns = "2606:4700:4700::1111, 2001:4860:4860::8888" },
                                         label = { Text("CF / Google") },
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 4: Wi-Fi SSID Match & Disconnect Auto-DHCP
+                item {
+                    EditorSectionCard(title = stringResource(R.string.editor_section_wifi_match)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.editor_wifi_match_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = stringResource(R.string.editor_wifi_match_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = wifiSsidMatchEnabled,
+                                onCheckedChange = { wifiSsidMatchEnabled = it },
+                                modifier = Modifier.testTag("editor_wifi_match_switch"),
+                            )
+                        }
+
+                        AnimatedVisibility(visible = wifiSsidMatchEnabled) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = matchedWifiSsids,
+                                    onValueChange = { matchedWifiSsids = it },
+                                    label = { Text(stringResource(R.string.editor_field_wifi_ssid)) },
+                                    placeholder = { Text(stringResource(R.string.editor_field_wifi_ssid_hint)) },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("editor_wifi_ssid_input"),
+                                )
+                                if (!currentWifiSsid.isNullOrBlank()) {
+                                    AssistChip(
+                                        onClick = {
+                                            val existing = IpValidator.parseSsidList(matchedWifiSsids)
+                                            matchedWifiSsids = if (existing.contains(currentWifiSsid)) {
+                                                existing.joinToString(", ")
+                                            } else {
+                                                (existing + currentWifiSsid).joinToString(", ")
+                                            }
+                                        },
+                                        label = { Text("填入当前 Wi-Fi：$currentWifiSsid") },
+                                        modifier = Modifier.testTag("editor_insert_current_wifi_chip"),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.editor_wifi_auto_dhcp_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.editor_wifi_auto_dhcp_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Switch(
+                                        checked = autoRestoreDhcpOnDisconnect,
+                                        onCheckedChange = { autoRestoreDhcpOnDisconnect = it },
+                                        modifier = Modifier.testTag("editor_wifi_auto_dhcp_switch"),
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.editor_wifi_match_note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                )
+                                if (showBackgroundKeepAliveHint) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("editor_wifi_keepalive_hint_card"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ErrorOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.editor_wifi_keepalive_hint_title),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.editor_wifi_keepalive_hint_desc),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f),
+                                                )
+                                            }
+                                            if (onOpenKeepAliveSettings != null) {
+                                                TextButton(
+                                                    onClick = onOpenKeepAliveSettings,
+                                                    modifier = Modifier.testTag("editor_wifi_keepalive_goto_button"),
+                                                ) {
+                                                    Text(stringResource(R.string.editor_wifi_keepalive_hint_btn))
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

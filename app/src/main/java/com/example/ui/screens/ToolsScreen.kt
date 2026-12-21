@@ -24,13 +24,17 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Tune
@@ -85,6 +89,11 @@ fun ToolsScreen(
     onSelectBootDelay: (Int) -> Unit,
     onPreviewBootScript: () -> Unit,
     onViewBootLog: () -> Unit,
+    onToggleBackgroundMonitor: (Boolean) -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenAutoStartSettings: () -> Unit,
+    onOpenAppDetails: () -> Unit,
     onRestoreDhcp: () -> Unit,
     onPreviewDhcpScript: () -> Unit,
     onPingTest: (String) -> Unit,
@@ -299,6 +308,139 @@ fun ToolsScreen(
 
                 Text(
                     text = stringResource(R.string.tools_boot_sync_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // Background keep-alive & auto-start guidance card
+        item {
+            ToolCard(
+                icon = Icons.Filled.Security,
+                title = stringResource(R.string.tools_bg_card_title),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tools_bg_monitor_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            StatusPill(
+                                label = stringResource(
+                                    if (state.isBackgroundMonitorRunning) R.string.tools_bg_status_running
+                                    else R.string.tools_bg_status_stopped,
+                                ),
+                                isActive = state.isBackgroundMonitorRunning,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.tools_bg_monitor_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.backgroundWifiMonitorEnabled,
+                        onCheckedChange = onToggleBackgroundMonitor,
+                        modifier = Modifier.testTag("tools_bg_monitor_switch"),
+                    )
+                }
+
+                // Battery optimization row
+                KeepAliveSettingRow(
+                    icon = Icons.Filled.BatteryChargingFull,
+                    title = stringResource(R.string.tools_bg_battery_title),
+                    description = stringResource(R.string.tools_bg_battery_desc),
+                    statusText = stringResource(
+                        if (state.isIgnoringBatteryOptimizations) R.string.tools_bg_battery_on
+                        else R.string.tools_bg_battery_off,
+                    ),
+                    isOk = state.isIgnoringBatteryOptimizations,
+                    actionLabel = stringResource(R.string.tools_bg_battery_btn),
+                    actionTag = "tools_battery_opt_button",
+                    onAction = onRequestBatteryOptimization,
+                )
+
+                // Notification permission row
+                KeepAliveSettingRow(
+                    icon = Icons.Filled.NotificationsActive,
+                    title = stringResource(R.string.tools_bg_notify_title),
+                    description = stringResource(R.string.tools_bg_notify_desc),
+                    statusText = stringResource(
+                        if (state.hasNotificationPermission) R.string.tools_bg_notify_on
+                        else R.string.tools_bg_notify_off,
+                    ),
+                    isOk = state.hasNotificationPermission,
+                    actionLabel = stringResource(
+                        if (state.hasNotificationPermission) R.string.tools_bg_notify_manage_btn
+                        else R.string.tools_bg_notify_btn,
+                    ),
+                    actionTag = "tools_notification_perm_button",
+                    onAction = onRequestNotificationPermission,
+                )
+
+                // OEM auto-start & app details section
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tools_bg_autostart_title, state.oemLabel),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.tools_bg_autostart_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onOpenAutoStartSettings,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tools_autostart_button"),
+                            ) {
+                                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.tools_bg_autostart_btn))
+                            }
+                            OutlinedButton(
+                                onClick = onOpenAppDetails,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tools_app_details_button"),
+                            ) {
+                                Text(stringResource(R.string.tools_bg_app_details_btn))
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.tools_bg_note),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -922,3 +1064,98 @@ private fun ToolCard(
         }
     }
 }
+
+@Composable
+private fun StatusPill(
+    label: String,
+    isActive: Boolean,
+) {
+    val color = if (isActive) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        color = color.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun KeepAliveSettingRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    description: String,
+    statusText: String,
+    isOk: Boolean,
+    actionLabel: String,
+    actionTag: String,
+    onAction: () -> Unit,
+) {
+    val tint = if (isOk) StatusSuccess else MaterialTheme.colorScheme.tertiary
+    Surface(
+        color = tint.copy(alpha = 0.08f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    StatusPill(label = statusText, isActive = isOk)
+                }
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (isOk) {
+                OutlinedButton(
+                    onClick = onAction,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag(actionTag),
+                ) {
+                    Text(actionLabel)
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = onAction,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag(actionTag),
+                ) {
+                    Text(actionLabel)
+                }
+            }
+        }
+    }
+}
+

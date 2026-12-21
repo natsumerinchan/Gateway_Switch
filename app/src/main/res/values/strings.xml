@@ -63,6 +63,7 @@
     <string name="badge_full_config">完整配置</string>
     <string name="badge_ipv6">IPv6</string>
     <string name="badge_no_ipv6">仅 IPv4</string>
+    <string name="badge_wifi_auto_dhcp">断连恢复 DHCP</string>
 
     <!-- Editor -->
     <string name="editor_title_new">新建配置方案</string>
@@ -88,6 +89,17 @@
     <string name="editor_field_ipv6_dns">IPv6 DNS（多个用逗号分隔）</string>
     <string name="editor_section_color">主题标识色</string>
     <string name="editor_quick_templates">快捷 DNS 填入</string>
+    <string name="editor_section_wifi_match">Wi-Fi 条件匹配与断连恢复</string>
+    <string name="editor_wifi_match_title">匹配到指定 Wi-Fi 才应用</string>
+    <string name="editor_wifi_match_desc">开启后仅在连接到指定 Wi-Fi 名称（SSID）时才应用本方案，检测到匹配 Wi-Fi 时自动生效</string>
+    <string name="editor_field_wifi_ssid">目标 Wi-Fi 名称（多个用逗号分隔）</string>
+    <string name="editor_field_wifi_ssid_hint">例如：HomeWiFi, HomeWiFi_5G</string>
+    <string name="editor_wifi_auto_dhcp_title">断连自动触发恢复 DHCP</string>
+    <string name="editor_wifi_auto_dhcp_desc">断开匹配 Wi-Fi 时自动清理 DNS NAT 覆盖规则（不强开 Wi-Fi）；切换至其他未匹配 Wi-Fi 时自动重新获取 DHCP</string>
+    <string name="editor_wifi_match_note">说明：已获 Root 权限时通过系统命令读取 Wi-Fi 名称，无需授予定位权限。区分大小写，支持空格与中文 SSID。</string>
+    <string name="editor_wifi_keepalive_hint_title">建议开启后台保活与自启权限</string>
+    <string name="editor_wifi_keepalive_hint_desc">检测到后台常驻监测或忽略电池优化尚未开启。为确保熄屏、清理后台或重启后仍能自动匹配 Wi-Fi 并断连恢复 DHCP，请前往“工具 → 后台保活与自启权限”完成设置。</string>
+    <string name="editor_wifi_keepalive_hint_btn">去设置</string>
 
     <!-- Dialogs & messages -->
     <string name="dialog_delete_title">删除配置方案</string>
@@ -130,6 +142,40 @@
     <string name="tools_boot_preview_btn">预览脚本</string>
     <string name="tools_boot_log_btn">开机日志</string>
     <string name="tools_boot_sync_note">提示：脚本在子 Shell 后台等待系统与网卡就绪后执行，不会阻塞开机；执行日志输出至 /data/adb/gateway-switch.log。恢复 DHCP 时会自动移除该脚本。</string>
+    <string name="tools_bg_card_title">后台保活与自启权限</string>
+    <string name="tools_bg_monitor_title">后台常驻 Wi-Fi 监测服务</string>
+    <string name="tools_bg_monitor_desc">启用前台服务持续监听 Wi-Fi 连接变化，支持熄屏/后台自动匹配方案与断连恢复 DHCP，并在设备重启后自动恢复监听。</string>
+    <string name="tools_bg_status_running">运行中</string>
+    <string name="tools_bg_status_stopped">未启动</string>
+    <string name="tools_bg_battery_title">完全允许后台行为（忽略电池优化）</string>
+    <string name="tools_bg_battery_desc">避免系统休眠或省电策略暂停 Wi-Fi 变化回调与定时监测。</string>
+    <string name="tools_bg_battery_on">已开启</string>
+    <string name="tools_bg_battery_off">未开启</string>
+    <string name="tools_bg_battery_btn">前往设置</string>
+    <string name="tools_bg_notify_title">通知权限（常驻状态栏显示）</string>
+    <string name="tools_bg_notify_desc">Android 13+ 建议授权，以便在通知栏显示监听状态并快捷停止服务。</string>
+    <string name="tools_bg_notify_on">已授权</string>
+    <string name="tools_bg_notify_off">未授权</string>
+    <string name="tools_bg_notify_btn">授权</string>
+    <string name="tools_bg_notify_manage_btn">管理</string>
+    <string name="tools_bg_autostart_title">系统自启与后台管理（%1$s）</string>
+    <string name="tools_bg_autostart_desc">请允许本应用“自启动 / 关联启动 / 完全允许后台行为”，如页面未自动跳转可点击“应用详情”手动进入。</string>
+    <string name="tools_bg_autostart_btn">自启设置</string>
+    <string name="tools_bg_app_details_btn">应用详情</string>
+    <string name="tools_bg_note">提示：国产定制系统（ColorOS / HyperOS / HarmonyOS / OriginOS 等）除以上开关外，建议在“最近任务”界面将本应用卡片加锁，降低被一键清理的概率。开机后若使用 /data/adb/service.d/ 脚本，仍由 Root 框架原生执行，不受后台策略影响。</string>
+    <string name="tools_bg_open_settings_failed">无法直接打开对应设置页面，请在系统设置中手动查找</string>
+    <string name="tools_bg_notify_denied">未授予通知权限，后台服务仍可运行但状态栏可能不显示通知</string>
+
+    <!-- Background monitor service -->
+    <string name="service_channel_name">Wi-Fi 后台监测</string>
+    <string name="service_channel_desc">用于保持 Wi-Fi 名称匹配自动切换与断连自动恢复 DHCP 在后台生效</string>
+    <string name="service_notification_title">网关切换器 · 后台监测中</string>
+    <string name="service_notification_starting">正在初始化网络监听…</string>
+    <string name="service_notification_running">正在监听 Wi-Fi 变化</string>
+    <string name="service_notification_no_root">未获取 Root 权限，暂无法自动切换</string>
+    <string name="service_notification_wifi_connected">当前 Wi-Fi：%1$s</string>
+    <string name="service_notification_wifi_disconnected">当前未连接 Wi-Fi</string>
+    <string name="service_action_stop">停止监听</string>
     <string name="tools_dhcp_card_title">一键恢复 DHCP</string>
     <string name="tools_dhcp_card_desc">当静态网关不可达或想恢复自动配置时，使用 Root 重启指定网卡获取最新参数。</string>
     <string name="tools_cidr_card_title">子网掩码 / CIDR 换算</string>

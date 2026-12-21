@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -351,6 +353,55 @@ class NetworkInspector(
         return v4 to v6
     }
 
+    suspend fun detectCurrentWifiSsid(
+        useRoot: Boolean,
+        wifiInterfaceName: String? = null,
+    ): String? = withContext(Dispatchers.IO) {
+        val nonRootSsid = detectWifiSsidFromFramework()
+        if (!useRoot) return@withContext nonRootSsid
+
+        // Root path works on Android 7–16 without requiring location permission
+        val cmdRes = rootShell.execute("cmd wifi status 2>/dev/null", timeoutSeconds = 4)
+        if (cmdRes.isSuccess && cmdRes.stdout.isNotBlank()) {
+            val out = cmdRes.stdout
+            if (isWifiExplicitlyDisconnected(out)) {
+                return@withContext null
+            }
+            parseWifiSsidFromOutput(out)?.let { return@withContext it }
+        }
+
+        val safeIface = wifiInterfaceName?.trim()
+            ?.takeIf { IpValidator.isValidInterfaceName(it) && isLikelyWifiInterface(it) }
+            ?: "wlan0"
+        val fallbackRes = rootShell.execute(
+            "iw dev '$safeIface' link 2>/dev/null; echo ''; " +
+                "wpa_cli -i '$safeIface' status 2>/dev/null; echo ''; " +
+                "dumpsys wifi 2>/dev/null | grep -m1 'mWifiInfo'",
+            timeoutSeconds = 4,
+        )
+        if (fallbackRes.isSuccess && fallbackRes.stdout.isNotBlank()) {
+            parseWifiSsidFromOutput(fallbackRes.stdout)?.let { return@withContext it }
+        }
+        nonRootSsid
+    }
+
+    private fun detectWifiSsidFromFramework(): String? = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            @Suppress("DEPRECATION")
+            val wifiNet = cm.allNetworks.firstOrNull { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            val caps = wifiNet?.let { cm.getNetworkCapabilities(it) }
+            val info = caps?.transportInfo as? WifiInfo
+            cleanWifiSsid(info?.ssid)?.let { return@runCatching it }
+        }
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        @Suppress("DEPRECATION")
+        val info = wm?.connectionInfo
+        cleanWifiSsid(info?.ssid)
+    }.getOrNull()
+
     suspend fun fetchPublicIps(): PublicIpState = withContext(Dispatchers.IO) {
         coroutineScope {
             val v4Deferred = async { fetchSinglePublicIp(PUBLIC_IPV4_URL, isIpv6 = false) }
@@ -406,6 +457,75 @@ class NetworkInspector(
         const val PUBLIC_IPV6_URL = "https://ipv6.icanhazip.com"
         private const val PUBLIC_IP_TIMEOUT_MS = 5000
         private const val PUBLIC_IP_MAX_BYTES = 128
+
+        internal fun isLikelyWifiInterface(name: String): Boolean {
+            val lower = name.trim().lowercase()
+            return lower.startsWith("wlan") ||
+                lower.startsWith("wifi") ||
+                lower.startsWith("wlp") ||
+                lower.startsWith("wls") ||
+                lower.startsWith("wlo") ||
+                lower.startsWith("wlx") ||
+                lower.startsWith("mlan") ||
+                lower.startsWith("swlan")
+        }
+
+        internal fun cleanWifiSsid(raw: String?): String? {
+            if (raw == null) return null
+            var cleaned = raw.trim()
+            if (cleaned.length >= 2 && cleaned.startsWith("\"") && cleaned.endsWith("\"")) {
+                cleaned = cleaned.substring(1, cleaned.length - 1)
+            }
+            val lower = cleaned.lowercase()
+            if (cleaned.isEmpty() ||
+                lower == "<unknown ssid>" ||
+                lower == "unknown ssid" ||
+                lower == "0x" ||
+                lower == "none" ||
+                lower == "null"
+            ) {
+                return null
+            }
+            return cleaned
+        }
+
+        private val WIFI_DISCONNECTED_REGEX = Regex(
+            """Wifi is (?:not connected|disabled|turning on|turning off)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val CMD_WIFI_CONNECTED_REGEX = Regex("""Wifi is connected to\s+"([^"]+)"""")
+        private val CMD_WIFI_UNQUOTED_REGEX = Regex("""Wifi is connected to\s+([^\r\n,]+)""")
+        private val DUMPSYS_SSID_QUOTED_REGEX = Regex("""\bSSID:\s*"([^"]+)"""")
+        private val DUMPSYS_SSID_UNQUOTED_REGEX = Regex("""\bSSID:\s*([^\r\n,]+)""")
+        private val WPA_SSID_REGEX = Regex("""(?m)^ssid=(.+)$""")
+
+        internal fun isWifiExplicitlyDisconnected(output: String?): Boolean {
+            if (output.isNullOrBlank()) return false
+            return WIFI_DISCONNECTED_REGEX.containsMatchIn(output)
+        }
+
+        internal fun parseWifiSsidFromOutput(output: String?): String? {
+            if (output.isNullOrBlank()) return null
+            if (isWifiExplicitlyDisconnected(output) && !output.contains("Wifi is connected to", ignoreCase = true)) {
+                return null
+            }
+            CMD_WIFI_CONNECTED_REGEX.find(output)?.groupValues?.getOrNull(1)?.let {
+                cleanWifiSsid(it)?.let { ssid -> return ssid }
+            }
+            CMD_WIFI_UNQUOTED_REGEX.find(output)?.groupValues?.getOrNull(1)?.let {
+                cleanWifiSsid(it)?.let { ssid -> return ssid }
+            }
+            WPA_SSID_REGEX.find(output)?.groupValues?.getOrNull(1)?.let {
+                cleanWifiSsid(it)?.let { ssid -> return ssid }
+            }
+            DUMPSYS_SSID_QUOTED_REGEX.find(output)?.groupValues?.getOrNull(1)?.let {
+                cleanWifiSsid(it)?.let { ssid -> return ssid }
+            }
+            DUMPSYS_SSID_UNQUOTED_REGEX.find(output)?.groupValues?.getOrNull(1)?.let {
+                cleanWifiSsid(it)?.let { ssid -> return ssid }
+            }
+            return null
+        }
 
         internal fun parsePublicIpResponse(raw: String?, isIpv6: Boolean): String? {
             val clean = raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return null

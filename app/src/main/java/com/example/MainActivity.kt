@@ -1,12 +1,15 @@
 package com.example
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.BackgroundMonitorHelper
 import com.example.ui.AppTab
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
@@ -167,12 +171,40 @@ private fun GatewaySwitchApp(
     viewModel: MainViewModel,
     onCopyText: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.refreshBackgroundStatus()
+        if (!granted) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.tools_bg_notify_denied))
+            }
+        }
+    }
+
+    val openSettingsOrNotify: (List<android.content.Intent>) -> Unit = { intents ->
+        val opened = BackgroundMonitorHelper.openFirstResolvableIntent(context, intents)
+        if (!opened) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.tools_bg_open_settings_failed))
+            }
+        }
+    }
+
     val editingProfile = state.editingProfile
     if (editingProfile != null) {
         ProfileEditorScreen(
             initial = editingProfile,
             availableInterfaces = state.interfaces,
             currentSnapshot = state.activeSnapshot,
+            currentWifiSsid = state.currentWifiSsid,
+            showBackgroundKeepAliveHint = !state.isIgnoringBatteryOptimizations || !state.backgroundWifiMonitorEnabled,
+            onOpenKeepAliveSettings = {
+                viewModel.closeEditor()
+                viewModel.selectTab(AppTab.TOOLS)
+            },
             onSave = viewModel::saveProfile,
             onPreviewScript = viewModel::previewProfileScript,
             onCancel = viewModel::closeEditor,
@@ -286,6 +318,38 @@ private fun GatewaySwitchApp(
                                 onSelectBootDelay = viewModel::setBootDelaySeconds,
                                 onPreviewBootScript = viewModel::previewBootScript,
                                 onViewBootLog = viewModel::viewBootLog,
+                                onToggleBackgroundMonitor = { enabled ->
+                                    if (enabled &&
+                                        BackgroundMonitorHelper.isNotificationPermissionRequired() &&
+                                        !BackgroundMonitorHelper.hasNotificationPermission(context)
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    viewModel.setBackgroundWifiMonitorEnabled(enabled)
+                                },
+                                onRequestBatteryOptimization = {
+                                    openSettingsOrNotify(BackgroundMonitorHelper.createBatteryOptimizationIntents(context))
+                                },
+                                onRequestNotificationPermission = {
+                                    if (BackgroundMonitorHelper.isNotificationPermissionRequired() &&
+                                        !BackgroundMonitorHelper.hasNotificationPermission(context)
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        openSettingsOrNotify(
+                                            listOf(
+                                                BackgroundMonitorHelper.createNotificationSettingsIntent(context),
+                                                BackgroundMonitorHelper.createAppDetailsIntent(context),
+                                            ),
+                                        )
+                                    }
+                                },
+                                onOpenAutoStartSettings = {
+                                    openSettingsOrNotify(BackgroundMonitorHelper.createAutoStartIntents(context))
+                                },
+                                onOpenAppDetails = {
+                                    openSettingsOrNotify(listOf(BackgroundMonitorHelper.createAppDetailsIntent(context)))
+                                },
                                 onRestoreDhcp = viewModel::requestRestoreDhcp,
                                 onPreviewDhcpScript = viewModel::previewDhcpScript,
                                 onPingTest = viewModel::testGatewayConnectivity,

@@ -513,5 +513,66 @@ class GatewayCoreTest {
         assertNull(NetworkInspector.parsePublicIpResponse("   \n", isIpv6 = false))
         assertNull(NetworkInspector.parsePublicIpResponse(null, isIpv6 = true))
     }
+
+    @Test
+    fun wifiSsidParsingMatchingAndAutoDhcpScripts() {
+        // Parsing SSID outputs across Android shell tools
+        assertEquals("HomeWiFi_5G", NetworkInspector.parseWifiSsidFromOutput("""Wifi is connected to "HomeWiFi_5G""""))
+        assertEquals("客厅 Wi-Fi", NetworkInspector.parseWifiSsidFromOutput("""Wifi is connected to "客厅 Wi-Fi""""))
+        assertNull(NetworkInspector.parseWifiSsidFromOutput("Wifi is not connected"))
+        assertNull(NetworkInspector.parseWifiSsidFromOutput("Wifi is disabled"))
+        assertEquals("OfficeAP", NetworkInspector.parseWifiSsidFromOutput("bssid=aa:bb\nssid=OfficeAP\nmode=station"))
+        assertEquals(
+            "MyRouter",
+            NetworkInspector.parseWifiSsidFromOutput("Connected to aa:bb:cc:dd:ee:ff (on wlan0)\n\tSSID: MyRouter"),
+        )
+        assertEquals(
+            "Lab-5G",
+            NetworkInspector.parseWifiSsidFromOutput("""mWifiInfo SSID: "Lab-5G", BSSID: 11:22:33:44:55:66"""),
+        )
+        assertNull(NetworkInspector.cleanWifiSsid("<unknown ssid>"))
+        assertNull(NetworkInspector.cleanWifiSsid("0x"))
+
+        // Profile SSID list & validation
+        assertEquals(listOf("Home", "Home_5G"), IpValidator.parseSsidList("\"Home\", Home_5G，\"Home\""))
+        val invalidEmpty = GatewayProfile(
+            name = "WiFi限定",
+            interfaceName = "wlan0",
+            ipv4Gateway = "192.168.1.2",
+            wifiSsidMatchEnabled = true,
+            matchedWifiSsids = "",
+        )
+        assertTrue(IpValidator.validateProfile(invalidEmpty).any { it.contains("Wi-Fi") })
+
+        val matchedProfile = invalidEmpty.copy(
+            matchedWifiSsids = "Home, Home's 5G",
+            autoRestoreDhcpOnDisconnect = true,
+        )
+        assertTrue(IpValidator.validateProfile(matchedProfile).isEmpty())
+        assertTrue(IpValidator.matchesWifiSsid(matchedProfile, "Home"))
+        assertTrue(IpValidator.matchesWifiSsid(matchedProfile, "Home's 5G"))
+        assertFalse(IpValidator.matchesWifiSsid(matchedProfile, "CoffeeShop"))
+        assertFalse(IpValidator.matchesWifiSsid(matchedProfile, null))
+
+        // Auto-restore DHCP on disconnect must NOT toggle Wi-Fi back on
+        val disconnectScript = GatewayCommandBuilder.buildAutoRestoreDhcpScript("wlan0", reconnectWifi = false).getOrThrow()
+        assertTrue(disconnectScript.contains("GWSW_DNS"))
+        assertFalse(disconnectScript.contains("svc wifi enable"))
+        assertFalse(disconnectScript.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
+
+        // Auto-restore DHCP on switch to unmatched Wi-Fi DOES renew Wi-Fi DHCP while preserving service.d
+        val switchScript = GatewayCommandBuilder.buildAutoRestoreDhcpScript("wlan0", reconnectWifi = true).getOrThrow()
+        assertTrue(switchScript.contains("svc wifi disable"))
+        assertTrue(switchScript.contains("svc wifi enable"))
+        assertFalse(switchScript.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
+
+        // service.d boot script guards execution with single-quote-escaped SSID matching
+        val bootScript = GatewayCommandBuilder.buildServiceDBootScript(matchedProfile, delaySeconds = 10).getOrThrow()
+        assertTrue(bootScript.contains("detect_wifi_ssid()"))
+        assertTrue(bootScript.contains("ssid_matches()"))
+        assertTrue(bootScript.contains("'Home'|'Home'\\''s 5G')"))
+        assertTrue(bootScript.contains("跳过自动应用"))
+    }
 }
+
 

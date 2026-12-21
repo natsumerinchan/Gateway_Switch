@@ -175,6 +175,7 @@ fun SwitchboardScreen(
             publicIp = state.publicIp,
             lastUpdatedAt = state.lastNetworkUpdatedAt,
             isRealtimeMonitoring = state.isRealtimeMonitoring,
+            currentWifiSsid = state.currentWifiSsid,
             isRestoringDhcp = state.isRestoringDhcp,
             onSelectInterface = onSelectInterface,
             onRefreshPublicIps = onRefreshPublicIps,
@@ -239,6 +240,7 @@ fun SwitchboardScreen(
                 GatewayProfileCard(
                     profile = profile,
                     activeInterfaceName = state.activeSnapshot.interfaceName,
+                    currentWifiSsid = state.currentWifiSsid,
                     autoApplyOnBoot = state.isBootScriptInstalled,
                     isApplying = state.applyingProfileId == profile.id,
                     isBusy = state.applyingProfileId != null || state.isRestoringDhcp,
@@ -262,6 +264,7 @@ private fun CurrentNetworkHeroCard(
     publicIp: PublicIpState,
     lastUpdatedAt: Long?,
     isRealtimeMonitoring: Boolean,
+    currentWifiSsid: String?,
     isRestoringDhcp: Boolean,
     onSelectInterface: (String) -> Unit,
     onRefreshPublicIps: () -> Unit,
@@ -373,7 +376,7 @@ private fun CurrentNetworkHeroCard(
                 }
             }
 
-            if (isRealtimeMonitoring || lastUpdatedAt != null) {
+            if (isRealtimeMonitoring || lastUpdatedAt != null || !currentWifiSsid.isNullOrBlank()) {
                 val formattedTime = remember(lastUpdatedAt) {
                     lastUpdatedAt?.let {
                         SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it))
@@ -390,6 +393,12 @@ private fun CurrentNetworkHeroCard(
                         SmallTagPill(
                             text = "● ${stringResource(R.string.status_realtime_monitoring)}",
                             color = StatusSuccess,
+                        )
+                    }
+                    if (!currentWifiSsid.isNullOrBlank()) {
+                        SmallTagPill(
+                            text = "Wi-Fi: $currentWifiSsid",
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     if (formattedTime != null) {
@@ -932,6 +941,7 @@ private fun EmptyProfilesCard(
 private fun GatewayProfileCard(
     profile: GatewayProfile,
     activeInterfaceName: String,
+    currentWifiSsid: String?,
     autoApplyOnBoot: Boolean,
     isApplying: Boolean,
     isBusy: Boolean,
@@ -1107,6 +1117,20 @@ private fun GatewayProfileCard(
                         text = stringResource(R.string.badge_ipv6),
                         color = MaterialTheme.colorScheme.secondary,
                     )
+                }
+                if (profile.wifiSsidMatchEnabled) {
+                    val ssidList = IpValidator.parseSsidList(profile.matchedWifiSsids)
+                    val matchedNow = IpValidator.matchesWifiSsid(profile, currentWifiSsid)
+                    SmallTagPill(
+                        text = "Wi-Fi: ${ssidList.joinToString(" / ").ifBlank { "未设置" }}",
+                        color = if (matchedNow) StatusSuccess else MaterialTheme.colorScheme.tertiary,
+                    )
+                    if (profile.autoRestoreDhcpOnDisconnect) {
+                        SmallTagPill(
+                            text = stringResource(R.string.badge_wifi_auto_dhcp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 

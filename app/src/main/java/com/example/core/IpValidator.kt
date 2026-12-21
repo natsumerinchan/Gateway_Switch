@@ -32,6 +32,37 @@ object IpValidator {
         return tokens to invalid
     }
 
+    /**
+     * Parses a comma- or newline-separated list of Wi-Fi SSIDs, trimming whitespace
+     * and stripping matching outer double-quotes when pasted from system output.
+     */
+    fun parseSsidList(raw: String): List<String> {
+        return raw.split(',', '，', '\n')
+            .map { token ->
+                val trimmed = token.trim()
+                if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+                    trimmed.substring(1, trimmed.length - 1)
+                } else {
+                    trimmed
+                }
+            }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun isValidWifiSsid(ssid: String): Boolean {
+        if (ssid.isEmpty() || ssid.length > 64) return false
+        return ssid.all { ch -> ch.code >= 32 && ch.code != 127 }
+    }
+
+    fun matchesWifiSsid(profile: GatewayProfile, currentSsid: String?): Boolean {
+        if (!profile.wifiSsidMatchEnabled) return true
+        val targets = parseSsidList(profile.matchedWifiSsids)
+        if (targets.isEmpty()) return false
+        val actual = currentSsid?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return targets.any { it == actual }
+    }
+
     fun isValidIpv4(ip: String): Boolean {
         val trimmed = ip.trim()
         val match = IPV4_REGEX.matchEntire(trimmed) ?: return false
@@ -324,6 +355,18 @@ object IpValidator {
 
         if (!hasAnyAction) {
             errors.add("请至少配置一项 IPv4 地址、网关或 DNS 参数")
+        }
+
+        if (profile.wifiSsidMatchEnabled) {
+            val ssids = parseSsidList(profile.matchedWifiSsids)
+            if (ssids.isEmpty()) {
+                errors.add("启用 Wi-Fi 匹配时，请填写至少一个 Wi-Fi 名称（SSID）")
+            } else {
+                val invalidSsids = ssids.filterNot { isValidWifiSsid(it) }
+                if (invalidSsids.isNotEmpty()) {
+                    errors.add("Wi-Fi 名称包含无效字符或过长：${invalidSsids.joinToString(", ")}")
+                }
+            }
         }
 
         return errors

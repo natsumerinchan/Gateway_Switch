@@ -20,6 +20,21 @@ object GatewayCommandBuilder {
     fun isAutoInterface(name: String): Boolean =
         name.trim().equals(AUTO_INTERFACE, ignoreCase = true)
 
+    private fun shellSingleQuote(value: String): String =
+        "'${value.replace("'", "'\\''")}'"
+
+    private fun isWifiInterfaceName(iface: String): Boolean {
+        val lower = iface.trim().lowercase()
+        return lower.startsWith("wlan") ||
+            lower.startsWith("wifi") ||
+            lower.startsWith("wlp") ||
+            lower.startsWith("wls") ||
+            lower.startsWith("wlo") ||
+            lower.startsWith("wlx") ||
+            lower.startsWith("mlan") ||
+            lower.startsWith("swlan")
+    }
+
     /**
      * Emits a POSIX shell helper `detect_active_lan_iface` that finds the active non-cellular,
      * non-VPN LAN interface regardless of vendor/kernel naming (e.g. wlan*, eth*, enp*, enx*,
@@ -484,14 +499,7 @@ object GatewayCommandBuilder {
             return Result.failure(IllegalArgumentException("网卡接口名称格式无效：$iface"))
         }
 
-        val isWifi = iface.startsWith("wlan") ||
-            iface.startsWith("wifi") ||
-            iface.startsWith("wlp") ||
-            iface.startsWith("wls") ||
-            iface.startsWith("wlo") ||
-            iface.startsWith("wlx") ||
-            iface.startsWith("mlan") ||
-            iface.startsWith("swlan")
+        val isWifi = isWifiInterfaceName(iface)
         val script = buildString {
             appendLine("#!/system/bin/sh")
             appendLine("set -e")
@@ -544,6 +552,73 @@ object GatewayCommandBuilder {
         }.trimEnd()
         return Result.success(script)
     }
+
+    /**
+     * Generates a safe automatic DHCP-restore script triggered on Wi-Fi disconnect or SSID mismatch.
+     * Unlike manual restore, this preserves `/data/adb/service.d/` scripts and only toggles Wi-Fi
+     * when [reconnectWifi] is true (so intentionally turning off Wi-Fi never forces it back on).
+     */
+    fun buildAutoRestoreDhcpScript(
+        interfaceName: String,
+        reconnectWifi: Boolean,
+    ): Result<String> {
+        val iface = interfaceName.trim()
+        if (!IpValidator.isValidInterfaceName(iface)) {
+            return Result.failure(IllegalArgumentException("网卡接口名称格式无效：$iface"))
+        }
+        val isWifi = isWifiInterfaceName(iface)
+        val script = buildString {
+            appendLine("#!/system/bin/sh")
+            appendLine("set -e")
+            appendLine("IFACE='$iface'")
+            appendLine("# 1. 卸载本工具添加的 DNS NAT 重定向链")
+            appendLine("if command -v iptables >/dev/null 2>&1; then")
+            appendLine("  while iptables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null; do :; done")
+            appendLine("  iptables -t nat -F $NAT_CHAIN_NAME 2>/dev/null || true")
+            appendLine("  iptables -t nat -X $NAT_CHAIN_NAME 2>/dev/null || true")
+            appendLine("fi")
+            appendLine("if command -v ip6tables >/dev/null 2>&1; then")
+            appendLine("  while ip6tables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null; do :; done")
+            appendLine("  ip6tables -t nat -F $NAT_CHAIN_NAME 2>/dev/null || true")
+            appendLine("  ip6tables -t nat -X $NAT_CHAIN_NAME 2>/dev/null || true")
+            appendLine("fi")
+            appendLine("echo \"[OK] 已清理 DNS NAT 重定向规则\"")
+            if (isWifi && reconnectWifi) {
+                appendLine("# 2. 切换至未匹配 Wi-Fi：重启 Wi-Fi 以重新获取干净的 DHCP 配置")
+                appendLine("svc wifi disable")
+                appendLine("sleep 1")
+                appendLine("svc wifi enable")
+                appendLine("echo \"[DONE] 已重新触发 Wi-Fi DHCP 自动获取\"")
+            } else {
+                appendLine("# 2. 断连模式：不强制重启 Wi-Fi，避免在用户关闭 Wi-Fi 时自动重开")
+                appendLine("echo \"[DONE] Wi-Fi 断连已自动清理覆盖规则，等待下次连接自动恢复 DHCP\"")
+            }
+        }.trimEnd()
+        return Result.success(script)
+    }
+
+    private fun buildDetectWifiSsidHelper(): List<String> = listOf(
+        "detect_wifi_ssid() {",
+        "  CUR_STATUS=\"\$(cmd wifi status 2>/dev/null || true)\"",
+        "  case \"\$CUR_STATUS\" in",
+        "    *\"Wifi is not connected\"*|*\"Wifi is disabled\"*)",
+        "      echo \"\"; return ;;",
+        "  esac",
+        "  SSID=\"\$(printf '%s\\n' \"\$CUR_STATUS\" | sed -n 's/.*Wifi is connected to \"\\([^\"]*\\)\".*/\\1/p' | head -n1)\"",
+        "  if [ -n \"\$SSID\" ] && [ \"\$SSID\" != \"<unknown ssid>\" ]; then",
+        "    printf '%s' \"\$SSID\"; return",
+        "  fi",
+        "  if [ -n \"\$TARGET_IFACE\" ] && command -v iw >/dev/null 2>&1; then",
+        "    SSID=\"\$(iw dev \"\$TARGET_IFACE\" link 2>/dev/null | sed -n 's/^[[:space:]]*SSID:[[:space:]]*//p' | head -n1)\"",
+        "    if [ -n \"\$SSID\" ]; then printf '%s' \"\$SSID\"; return; fi",
+        "  fi",
+        "  if [ -n \"\$TARGET_IFACE\" ] && command -v wpa_cli >/dev/null 2>&1; then",
+        "    SSID=\"\$(wpa_cli -i \"\$TARGET_IFACE\" status 2>/dev/null | sed -n 's/^ssid=//p' | head -n1)\"",
+        "    if [ -n \"\$SSID\" ]; then printf '%s' \"\$SSID\"; return; fi",
+        "  fi",
+        "  echo \"\"",
+        "}",
+    )
 
     fun buildRouteDumpScript(interfaceName: String): String {
         val iface = interfaceName.trim().takeIf { IpValidator.isValidInterfaceName(it) } ?: "wlan0"
@@ -665,6 +740,22 @@ object GatewayCommandBuilder {
                     appendLine("TARGET_IFACE='$iface'")
                 }
             }
+            val matchedSsids = if (profile.wifiSsidMatchEnabled) {
+                IpValidator.parseSsidList(profile.matchedWifiSsids)
+                    .filter { IpValidator.isValidWifiSsid(it) }
+            } else {
+                emptyList()
+            }
+            if (matchedSsids.isNotEmpty()) {
+                buildDetectWifiSsidHelper().forEach { appendLine(it) }
+                appendLine("ssid_matches() {")
+                appendLine("  case \"\$1\" in")
+                val pattern = matchedSsids.joinToString("|") { shellSingleQuote(it) }
+                appendLine("    $pattern) return 0 ;;")
+                appendLine("    *) return 1 ;;")
+                appendLine("  esac")
+                appendLine("}")
+            }
             appendLine("")
             appendLine("(")
             appendLine("  printf '=== [%s] 开机自动应用开始: %s ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\" '$safeNameSingleQuoted'")
@@ -727,6 +818,25 @@ object GatewayCommandBuilder {
             appendLine("    sleep 2")
             appendLine("    WAIT_TBL=\$((WAIT_TBL + 2))")
             appendLine("  done")
+            if (profile.wifiSsidMatchEnabled && IpValidator.parseSsidList(profile.matchedWifiSsids).isNotEmpty()) {
+                appendLine("  # 4.5 检查当前 Wi-Fi 名称（SSID）是否匹配方案要求")
+                appendLine("  WAIT_SSID=0")
+                appendLine("  CUR_SSID=\"\"")
+                appendLine("  while [ \"\$WAIT_SSID\" -lt 16 ]; do")
+                appendLine("    CUR_SSID=\"\$(detect_wifi_ssid)\"")
+                appendLine("    if [ -n \"\$CUR_SSID\" ] && ssid_matches \"\$CUR_SSID\"; then")
+                appendLine("      break")
+                appendLine("    fi")
+                appendLine("    sleep 2")
+                appendLine("    WAIT_SSID=\$((WAIT_SSID + 2))")
+                appendLine("  done")
+                appendLine("  if [ -z \"\$CUR_SSID\" ] || ! ssid_matches \"\$CUR_SSID\"; then")
+                appendLine("    echo \"[INFO] 当前 Wi-Fi (\${CUR_SSID:-未连接}) 未匹配方案限定名称，跳过自动应用\"")
+                appendLine("    printf '=== [%s] 执行结束 (skipped) ===\\n' \"\$(date '+%Y-%m-%d %H:%M:%S')\"")
+                appendLine("    exit 0")
+                appendLine("  fi")
+                appendLine("  echo \"[OK] Wi-Fi 名称匹配成功: \$CUR_SSID\"")
+            }
             appendLine("  # 5. 在独立子 Shell 中执行方案切换（确保即使出错也能记录退出码）")
             appendLine("  (")
             appendLine(applyBody)

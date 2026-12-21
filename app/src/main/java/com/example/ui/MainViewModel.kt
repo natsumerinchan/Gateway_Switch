@@ -10,6 +10,7 @@ import android.net.NetworkRequest
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.BackgroundMonitorHelper
 import com.example.core.DiagnosticResult
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
@@ -21,10 +22,13 @@ import com.example.core.PublicIpState
 import com.example.core.RootShell
 import com.example.core.RootStatus
 import com.example.core.TracerouteIpMode
+import com.example.core.WifiAutomationCoordinator
+import com.example.core.WifiAutomationEvent
 import com.example.data.AppDatabase
 import com.example.data.AppPreferences
 import com.example.data.ExecutionLogEntity
 import com.example.data.GatewayRepository
+import com.example.service.WifiMonitorService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -79,6 +83,12 @@ data class MainUiState(
     val publicIp: PublicIpState = PublicIpState(),
     val lastNetworkUpdatedAt: Long? = null,
     val isRealtimeMonitoring: Boolean = false,
+    val currentWifiSsid: String? = null,
+    val backgroundWifiMonitorEnabled: Boolean = false,
+    val isBackgroundMonitorRunning: Boolean = false,
+    val isIgnoringBatteryOptimizations: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
+    val oemLabel: String = "",
 ) {
     val activeSnapshot: InterfaceSnapshot
         get() = interfaces.firstOrNull { it.interfaceName == selectedInterfaceName }
@@ -105,6 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var networkRefreshJob: Job? = null
     private var publicIpJob: Job? = null
     private var hasHandledInitialResume: Boolean = false
+    private val latestProfiles = MutableStateFlow<List<GatewayProfile>>(emptyList())
 
     private data class EphemeralState(
         val currentTab: AppTab = AppTab.SWITCHBOARD,
@@ -134,12 +145,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val publicIp: PublicIpState = PublicIpState(),
         val lastNetworkUpdatedAt: Long? = null,
         val isRealtimeMonitoring: Boolean = false,
+        val currentWifiSsid: String? = null,
+        val backgroundWifiMonitorEnabled: Boolean = false,
+        val isBackgroundMonitorRunning: Boolean = false,
+        val isIgnoringBatteryOptimizations: Boolean = false,
+        val hasNotificationPermission: Boolean = true,
+        val oemLabel: String = BackgroundMonitorHelper.detectOemLabel(),
     )
 
     private val ephemeral = MutableStateFlow(
         EphemeralState(
             autoApplyOnBoot = preferences.autoApplyOnBoot,
             bootDelaySeconds = preferences.bootDelaySeconds,
+            backgroundWifiMonitorEnabled = preferences.backgroundWifiMonitorEnabled,
+            isBackgroundMonitorRunning = WifiMonitorService.isRunning.value,
+            isIgnoringBatteryOptimizations = BackgroundMonitorHelper.isIgnoringBatteryOptimizations(application),
+            hasNotificationPermission = BackgroundMonitorHelper.hasNotificationPermission(application),
+            oemLabel = BackgroundMonitorHelper.detectOemLabel(),
         ),
     )
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -180,6 +202,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             publicIp = e.publicIp,
             lastNetworkUpdatedAt = e.lastNetworkUpdatedAt,
             isRealtimeMonitoring = e.isRealtimeMonitoring,
+            currentWifiSsid = e.currentWifiSsid,
+            backgroundWifiMonitorEnabled = e.backgroundWifiMonitorEnabled,
+            isBackgroundMonitorRunning = e.isBackgroundMonitorRunning,
+            isIgnoringBatteryOptimizations = e.isIgnoringBatteryOptimizations,
+            hasNotificationPermission = e.hasNotificationPermission,
+            oemLabel = e.oemLabel,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -188,9 +216,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        viewModelScope.launch {
+            WifiMonitorService.isRunning.collect { running ->
+                ephemeral.update { it.copy(isBackgroundMonitorRunning = running) }
+            }
+        }
+        viewModelScope.launch {
+            WifiAutomationCoordinator.events.collect { event ->
+                when (event) {
+                    is WifiAutomationEvent.Toast -> _toastMessage.tryEmit(event.message)
+                    is WifiAutomationEvent.Applied -> {
+                        ephemeral.update { it.copy(selectedInterfaceName = event.targetInterface) }
+                        delay(400)
+                        refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)
+                    }
+                    is WifiAutomationEvent.AutoRestoredDhcp -> {
+                        delay(800)
+                        refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            var isFirstLoad = true
+            repository.profiles.collect { list ->
+                latestProfiles.value = list
+                if (isFirstLoad && list.isNotEmpty()) {
+                    isFirstLoad = false
+                    if (ephemeral.value.rootStatus == RootStatus.GRANTED &&
+                        ephemeral.value.lastNetworkUpdatedAt != null
+                    ) {
+                        evaluateWifiMatchAutomation(
+                            ephemeral.value.currentWifiSsid,
+                            ephemeral.value.interfaces,
+                        )
+                    }
+                }
+            }
+        }
+        if (preferences.backgroundWifiMonitorEnabled && !WifiMonitorService.isRunning.value) {
+            WifiMonitorService.start(application)
+        }
         registerNetworkCallbacks()
         viewModelScope.launch {
-            refreshNetwork(useRoot = false, fetchPublicIp = false)
+            refreshNetwork(useRoot = false, fetchPublicIp = false, allowWifiAutomation = false)
             checkRootAndRefresh()
         }
     }
@@ -271,11 +340,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppResumed() {
+        refreshBackgroundStatus()
         if (!hasHandledInitialResume) {
             hasHandledInitialResume = true
             return
         }
         refreshNetwork(fetchPublicIp = true)
+    }
+
+    fun refreshBackgroundStatus() {
+        val app = getApplication<Application>()
+        ephemeral.update {
+            it.copy(
+                backgroundWifiMonitorEnabled = preferences.backgroundWifiMonitorEnabled,
+                isBackgroundMonitorRunning = WifiMonitorService.isRunning.value,
+                isIgnoringBatteryOptimizations = BackgroundMonitorHelper.isIgnoringBatteryOptimizations(app),
+                hasNotificationPermission = BackgroundMonitorHelper.hasNotificationPermission(app),
+                oemLabel = BackgroundMonitorHelper.detectOemLabel(),
+            )
+        }
+    }
+
+    fun setBackgroundWifiMonitorEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        preferences.backgroundWifiMonitorEnabled = enabled
+        ephemeral.update { it.copy(backgroundWifiMonitorEnabled = enabled) }
+        if (enabled) {
+            val started = WifiMonitorService.start(app)
+            if (started) {
+                _toastMessage.tryEmit("已开启后台 Wi-Fi 监测服务")
+            } else {
+                preferences.backgroundWifiMonitorEnabled = false
+                ephemeral.update { it.copy(backgroundWifiMonitorEnabled = false) }
+                _toastMessage.tryEmit("后台监测服务启动失败，请检查系统通知与后台运行权限")
+            }
+            refreshBackgroundStatus()
+        } else {
+            WifiMonitorService.stop(app)
+            ephemeral.update { it.copy(isBackgroundMonitorRunning = false) }
+            _toastMessage.tryEmit("已关闭后台 Wi-Fi 监测服务")
+        }
     }
 
     fun selectTab(tab: AppTab) {
@@ -531,12 +635,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshNetwork(
         useRoot: Boolean = ephemeral.value.rootStatus == RootStatus.GRANTED,
         fetchPublicIp: Boolean = true,
+        allowWifiAutomation: Boolean = true,
     ) {
         networkRefreshJob?.cancel()
         networkRefreshJob = viewModelScope.launch {
             val previousSignature = networkSignature(ephemeral.value.interfaces)
             ephemeral.update { it.copy(isRefreshingNetwork = true) }
             val list = inspector.inspectAllInterfaces(useRootEnrichment = useRoot)
+            val wifiIface = list.firstOrNull { NetworkInspector.isLikelyWifiInterface(it.interfaceName) }?.interfaceName
+            val detectedSsid = inspector.detectCurrentWifiSsid(
+                useRoot = useRoot,
+                wifiInterfaceName = wifiIface,
+            )
+            val previousSsid = ephemeral.value.currentWifiSsid
             val newSignature = networkSignature(list)
             val now = System.currentTimeMillis()
             ephemeral.update { state ->
@@ -550,13 +661,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     selectedInterfaceName = chosen,
                     isRefreshingNetwork = false,
                     lastNetworkUpdatedAt = now,
+                    currentWifiSsid = detectedSsid,
                 )
             }
-            if (fetchPublicIp || (previousSignature.isNotEmpty() && previousSignature != newSignature)) {
+            val changed = previousSignature.isNotEmpty() &&
+                (previousSignature != newSignature || previousSsid != detectedSsid)
+            if (fetchPublicIp || changed) {
                 refreshPublicIps()
+            }
+            if (allowWifiAutomation && useRoot) {
+                evaluateWifiMatchAutomation(detectedSsid, list)
+            } else {
+                WifiAutomationCoordinator.syncObservedSsid(detectedSsid)
             }
         }
     }
+
+    private suspend fun evaluateWifiMatchAutomation(
+        currentSsid: String?,
+        interfaces: List<InterfaceSnapshot>,
+    ) {
+        if (ephemeral.value.rootStatus != RootStatus.GRANTED) return
+        if (ephemeral.value.applyingProfileId != null || ephemeral.value.isRestoringDhcp) {
+            return
+        }
+        WifiAutomationCoordinator.evaluate(
+            currentSsid = currentSsid,
+            interfaces = interfaces,
+            preferredInterfaceName = ephemeral.value.selectedInterfaceName,
+            profiles = latestProfiles.value,
+            rootShell = rootShell,
+            repository = repository,
+            preferences = preferences,
+        )
+    }
+
+    private fun resolveTargetInterface(
+        profile: GatewayProfile,
+        interfaces: List<InterfaceSnapshot>,
+    ): String = WifiAutomationCoordinator.resolveTargetInterface(
+        profile = profile,
+        interfaces = interfaces,
+        preferredInterfaceName = ephemeral.value.selectedInterfaceName,
+    )
 
     fun refreshPublicIps() {
         publicIpJob?.cancel()
@@ -610,6 +757,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.saveProfile(profile)
             ephemeral.update { it.copy(editingProfile = null) }
             _toastMessage.tryEmit("配置方案已保存")
+            if (profile.wifiSsidMatchEnabled && ephemeral.value.rootStatus == RootStatus.GRANTED) {
+                delay(150)
+                refreshNetwork(useRoot = true, fetchPublicIp = false, allowWifiAutomation = true)
+            }
         }
     }
 
@@ -708,6 +859,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isMulti = !isAuto && selectedIfaces.size > 1
         val targetIface = resolveTargetInterface(profile)
         val snap = uiState.value.interfaces.firstOrNull { it.interfaceName == targetIface }
+        val scriptCheck = GatewayCommandBuilder.buildApplyScript(
+            profile = profile,
+            knownNetId = if (isMulti) null else snap?.netId,
+            existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
+            existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
+            overrideInterfaceName = if (isAuto) targetIface else null,
+        )
+        if (scriptCheck.isFailure) {
+            _toastMessage.tryEmit(scriptCheck.exceptionOrNull()?.message ?: "配置校验未通过")
+            return
+        }
+
+        if (ephemeral.value.rootStatus != RootStatus.GRANTED) {
+            ephemeral.update { it.copy(showNoRootDialog = true) }
+            return
+        }
+
+        viewModelScope.launch {
+            val wifiIface = ephemeral.value.interfaces
+                .firstOrNull { NetworkInspector.isLikelyWifiInterface(it.interfaceName) }?.interfaceName
+            val liveSsid = if (profile.wifiSsidMatchEnabled) {
+                val ssid = inspector.detectCurrentWifiSsid(
+                    useRoot = true,
+                    wifiInterfaceName = wifiIface,
+                )
+                ephemeral.update { it.copy(currentWifiSsid = ssid) }
+                if (!IpValidator.matchesWifiSsid(profile, ssid)) {
+                    _toastMessage.tryEmit(
+                        "当前 Wi-Fi（${ssid ?: "未连接"}）未匹配方案限定名称（${profile.matchedWifiSsids}），已跳过应用",
+                    )
+                    return@launch
+                }
+                ssid
+            } else {
+                ephemeral.value.currentWifiSsid
+            }
+            executeApplyProfile(
+                profile = profile,
+                interfacesOverride = ephemeral.value.interfaces,
+                matchedSsid = liveSsid,
+            )
+        }
+    }
+
+    private suspend fun executeApplyProfile(
+        profile: GatewayProfile,
+        interfacesOverride: List<InterfaceSnapshot>,
+        matchedSsid: String?,
+    ) {
+        val selectedIfaces = IpValidator.parseInterfaceList(profile.interfaceName)
+        val isAuto = GatewayCommandBuilder.isAutoInterface(profile.interfaceName)
+        val isMulti = !isAuto && selectedIfaces.size > 1
+        val targetIface = resolveTargetInterface(profile, interfacesOverride)
+        val snap = interfacesOverride.firstOrNull { it.interfaceName == targetIface }
         val scriptResult = GatewayCommandBuilder.buildApplyScript(
             profile = profile,
             knownNetId = if (isMulti) null else snap?.netId,
@@ -721,13 +926,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val script = scriptResult.getOrThrow()
 
-        if (ephemeral.value.rootStatus != RootStatus.GRANTED) {
-            ephemeral.update { it.copy(showNoRootDialog = true) }
-            return
-        }
-
-        viewModelScope.launch {
-            ephemeral.update { it.copy(applyingProfileId = profile.id) }
+        ephemeral.update { it.copy(applyingProfileId = profile.id) }
+        try {
             val result = rootShell.execute(script, timeoutSeconds = 25)
             repository.recordExecutionLog(
                 profileName = profile.name,
@@ -736,6 +936,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (result.isSuccess) {
                 repository.markApplied(profile.id)
+                WifiAutomationCoordinator.markAppliedManually(matchedSsid)
                 ephemeral.update { it.copy(selectedInterfaceName = targetIface) }
                 if (ephemeral.value.autoApplyOnBoot) {
                     val synced = installOrUpdateBootScript(profile, emitToast = false)
@@ -747,10 +948,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _toastMessage.tryEmit("已切换至：${profile.name}（${result.durationMs} ms）")
                 }
                 delay(400)
-                refreshNetwork(useRoot = true, fetchPublicIp = true)
+                refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)
             } else {
                 _toastMessage.tryEmit("切换失败（退出码 ${result.exitCode}），请在日志中查看详情")
             }
+        } finally {
             ephemeral.update { it.copy(applyingProfileId = null) }
         }
     }
@@ -780,11 +982,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 result = result,
             )
             if (result.isSuccess) {
+                WifiAutomationCoordinator.markManualDhcpRestored(ephemeral.value.currentWifiSsid)
                 repository.clearAppliedFlags()
                 ephemeral.update { it.copy(isBootScriptInstalled = false) }
                 _toastMessage.tryEmit("已触发 $iface 恢复 DHCP")
                 delay(1500)
-                refreshNetwork(useRoot = true, fetchPublicIp = true)
+                refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)
             } else {
                 _toastMessage.tryEmit("恢复 DHCP 失败（退出码 ${result.exitCode}）")
             }
