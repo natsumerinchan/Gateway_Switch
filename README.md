@@ -8,8 +8,8 @@
 
 ## 核心功能
 
-### 切换台
-- **实时网络状态总览**：自动识别当前活跃网卡（`wlan0`、`eth0` 等）与 `netId`，同时读取 **Linux 内核实际生效值**（`ip addr` / `ip route` / `dumpsys dnsresolver` / `GWSW_DNS` NAT 链）与 **Android 系统设置缓存值**（`ConnectivityManager.getLinkProperties`），两者不一致时会并排提示。
+### 切换面板
+- **实时网络状态监测与公网出口检测**：通过 `ConnectivityManager.NetworkCallback` 自动监测当前活跃网卡（`wlan0`、`eth0` 等）、IP 地址、网关与 DNS 变化，同时对比 **Linux 内核实际生效值**（`ip addr` / `ip route` / `dumpsys dnsresolver` / `GWSW_DNS` NAT 链）与 **Android 系统设置缓存值**，并通过 `https://ipv4.icanhazip.com` / `https://ipv6.icanhazip.com` 获取实际公网 IPv4 / IPv6 出口地址（获取失败时显示为“无”）。
 - **动态路由拓扑动画**：直观展示当前网卡、默认网关与 DNS 的连接状态（含 IPv6 双栈标识）。
 - **一键切换配置方案**：
   - 支持「仅切换网关/DNS（保留当前 IPv4）」与「完整静态 IPv4 配置」两种模式，适合旁路由（如 OpenWrt）与主路由快速切换。
@@ -78,8 +78,8 @@
 仓库内置工作流 `.github/workflows/android-build.yml`：
 
 - **自动触发**：推送至 `main`/`master`、创建 `v*` 标签、提交 Pull Request 或手动触发 `workflow_dispatch`。
-- **默认流程**：使用 JDK 21（Temurin）+ Gradle 9.3.1 自动运行 `:app:testDebugUnitTest` 与 `:app:assembleDebug`，并上传 `gateway-switch-debug-apk` Artifact（保留 30 天）。
-- **签名 Release 与自动发版**（可选）：在仓库 **Secrets** 中配置以下项后，手动勾选 `build_release` 或推送 `v*` 标签即可生成签名 Release APK 并自动发布 GitHub Release：
+- **默认流程**：使用 JDK 21（Temurin）+ Gradle 9.3.1 自动运行 `:app:testDebugUnitTest`、`:app:assembleDebug`（上传 `gateway-switch-debug-apk`，保留 30 天），并在已配置签名 Secrets 时默认构建签名 Release APK（上传 `gateway-switch-release-apk`，保留 90 天）；未配置 Secrets 时自动跳过并给出警告。
+- **签名 Release 与自动发版**：在仓库 **Secrets** 中配置以下项后，每次构建都会默认生成签名 Release APK，推送 `v*` 标签时还会自动发布 GitHub Release（手动触发 `workflow_dispatch` 时也可取消勾选 `build_release` 仅构建 Debug）：
   - `KEYSTORE_BASE64`：Base64 编码的 `.jks` 签名文件
   - `STORE_PASSWORD`：Keystore 密码
   - `KEY_PASSWORD`：Key 别名密码

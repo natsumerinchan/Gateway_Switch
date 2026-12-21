@@ -101,3 +101,11 @@ data class DiagnosticResult(
     val output: String,
     val durationMs: Long? = null,
 )
+
+data class PublicIpState(
+    val ipv4: String? = null,
+    val ipv6: String? = null,
+    val isFetching: Boolean = false,
+    val fetchedAt: Long? = null,
+)
+

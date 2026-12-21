@@ -1,6 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.DiagnosticResult
@@ -10,6 +17,7 @@ import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.NetworkInspector
 import com.example.core.PingResult
+import com.example.core.PublicIpState
 import com.example.core.RootShell
 import com.example.core.RootStatus
 import com.example.core.TracerouteIpMode
@@ -17,6 +25,7 @@ import com.example.data.AppDatabase
 import com.example.data.AppPreferences
 import com.example.data.ExecutionLogEntity
 import com.example.data.GatewayRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +76,9 @@ data class MainUiState(
     val bootDelaySeconds: Int = AppPreferences.DEFAULT_DELAY_SECONDS,
     val isBootScriptInstalled: Boolean = false,
     val isUpdatingBootScript: Boolean = false,
+    val publicIp: PublicIpState = PublicIpState(),
+    val lastNetworkUpdatedAt: Long? = null,
+    val isRealtimeMonitoring: Boolean = false,
 ) {
     val activeSnapshot: InterfaceSnapshot
         get() = interfaces.firstOrNull { it.interfaceName == selectedInterfaceName }
@@ -79,11 +91,20 @@ data class MainUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val connectivityManager =
+        application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val rootShell = RootShell()
     private val inspector = NetworkInspector(application, rootShell)
     private val preferences = AppPreferences(application)
     private val db = AppDatabase.getInstance(application)
     private val repository = GatewayRepository(db.gatewayProfileDao(), db.executionLogDao())
+
+    private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lanNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var realtimeDebounceJob: Job? = null
+    private var networkRefreshJob: Job? = null
+    private var publicIpJob: Job? = null
+    private var hasHandledInitialResume: Boolean = false
 
     private data class EphemeralState(
         val currentTab: AppTab = AppTab.SWITCHBOARD,
@@ -110,6 +131,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val bootDelaySeconds: Int = AppPreferences.DEFAULT_DELAY_SECONDS,
         val isBootScriptInstalled: Boolean = false,
         val isUpdatingBootScript: Boolean = false,
+        val publicIp: PublicIpState = PublicIpState(),
+        val lastNetworkUpdatedAt: Long? = null,
+        val isRealtimeMonitoring: Boolean = false,
     )
 
     private val ephemeral = MutableStateFlow(
@@ -153,6 +177,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             bootDelaySeconds = e.bootDelaySeconds,
             isBootScriptInstalled = e.isBootScriptInstalled,
             isUpdatingBootScript = e.isUpdatingBootScript,
+            publicIp = e.publicIp,
+            lastNetworkUpdatedAt = e.lastNetworkUpdatedAt,
+            isRealtimeMonitoring = e.isRealtimeMonitoring,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -161,10 +188,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        registerNetworkCallbacks()
         viewModelScope.launch {
-            refreshNetwork(useRoot = false)
+            refreshNetwork(useRoot = false, fetchPublicIp = false)
             checkRootAndRefresh()
         }
+    }
+
+    override fun onCleared() {
+        realtimeDebounceJob?.cancel()
+        networkRefreshJob?.cancel()
+        publicIpJob?.cancel()
+        defaultNetworkCallback?.let { cb ->
+            runCatching { connectivityManager.unregisterNetworkCallback(cb) }
+        }
+        lanNetworkCallback?.let { cb ->
+            runCatching { connectivityManager.unregisterNetworkCallback(cb) }
+        }
+        defaultNetworkCallback = null
+        lanNetworkCallback = null
+        super.onCleared()
+    }
+
+    private fun registerNetworkCallbacks() {
+        val defaultCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scheduleRealtimeRefresh(forcePublicIp = true)
+            }
+
+            override fun onLost(network: Network) {
+                scheduleRealtimeRefresh(forcePublicIp = true)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                scheduleRealtimeRefresh(forcePublicIp = false)
+            }
+        }
+        val defaultRegistered = runCatching {
+            connectivityManager.registerDefaultNetworkCallback(defaultCallback)
+            defaultNetworkCallback = defaultCallback
+        }.isSuccess
+
+        val lanCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scheduleRealtimeRefresh(forcePublicIp = false)
+            }
+
+            override fun onLost(network: Network) {
+                scheduleRealtimeRefresh(forcePublicIp = false)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                scheduleRealtimeRefresh(forcePublicIp = false)
+            }
+        }
+        val lanRequestBuilder = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            lanRequestBuilder.addTransportType(NetworkCapabilities.TRANSPORT_USB)
+        }
+        val lanRegistered = runCatching {
+            connectivityManager.registerNetworkCallback(lanRequestBuilder.build(), lanCallback)
+            lanNetworkCallback = lanCallback
+        }.isSuccess
+
+        ephemeral.update { it.copy(isRealtimeMonitoring = defaultRegistered || lanRegistered) }
+    }
+
+    private var pendingForcePublicIp = false
+
+    private fun scheduleRealtimeRefresh(forcePublicIp: Boolean) {
+        if (forcePublicIp) pendingForcePublicIp = true
+        realtimeDebounceJob?.cancel()
+        realtimeDebounceJob = viewModelScope.launch {
+            delay(700L)
+            val shouldFetchPublicIp = pendingForcePublicIp
+            pendingForcePublicIp = false
+            refreshNetwork(fetchPublicIp = shouldFetchPublicIp)
+        }
+    }
+
+    fun onAppResumed() {
+        if (!hasHandledInitialResume) {
+            hasHandledInitialResume = true
+            return
+        }
+        refreshNetwork(fetchPublicIp = true)
     }
 
     fun selectTab(tab: AppTab) {
@@ -398,14 +509,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 ephemeral.update { it.copy(isBootScriptInstalled = false) }
             }
-            refreshNetwork(useRoot = granted)
+            refreshNetwork(useRoot = granted, fetchPublicIp = true)
         }
     }
 
-    fun refreshNetwork(useRoot: Boolean = ephemeral.value.rootStatus == RootStatus.GRANTED) {
-        viewModelScope.launch {
+    private fun networkSignature(list: List<InterfaceSnapshot>): String =
+        list.joinToString("|") { snap ->
+            listOf(
+                snap.interfaceName,
+                snap.isUp.toString(),
+                snap.ipv4Address,
+                snap.ipv4Prefix.toString(),
+                snap.ipv4Gateway,
+                snap.ipv4DnsServers.joinToString(","),
+                snap.ipv6Addresses.joinToString(","),
+                snap.ipv6Gateway,
+                snap.ipv6DnsServers.joinToString(","),
+            ).joinToString(";")
+        }
+
+    fun refreshNetwork(
+        useRoot: Boolean = ephemeral.value.rootStatus == RootStatus.GRANTED,
+        fetchPublicIp: Boolean = true,
+    ) {
+        networkRefreshJob?.cancel()
+        networkRefreshJob = viewModelScope.launch {
+            val previousSignature = networkSignature(ephemeral.value.interfaces)
             ephemeral.update { it.copy(isRefreshingNetwork = true) }
             val list = inspector.inspectAllInterfaces(useRootEnrichment = useRoot)
+            val newSignature = networkSignature(list)
+            val now = System.currentTimeMillis()
             ephemeral.update { state ->
                 val chosen = if (list.any { it.interfaceName == state.selectedInterfaceName }) {
                     state.selectedInterfaceName
@@ -416,8 +549,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     interfaces = list,
                     selectedInterfaceName = chosen,
                     isRefreshingNetwork = false,
+                    lastNetworkUpdatedAt = now,
                 )
             }
+            if (fetchPublicIp || (previousSignature.isNotEmpty() && previousSignature != newSignature)) {
+                refreshPublicIps()
+            }
+        }
+    }
+
+    fun refreshPublicIps() {
+        publicIpJob?.cancel()
+        publicIpJob = viewModelScope.launch {
+            ephemeral.update { it.copy(publicIp = it.publicIp.copy(isFetching = true)) }
+            val result = inspector.fetchPublicIps()
+            ephemeral.update { it.copy(publicIp = result) }
         }
     }
 
@@ -601,7 +747,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _toastMessage.tryEmit("已切换至：${profile.name}（${result.durationMs} ms）")
                 }
                 delay(400)
-                refreshNetwork(useRoot = true)
+                refreshNetwork(useRoot = true, fetchPublicIp = true)
             } else {
                 _toastMessage.tryEmit("切换失败（退出码 ${result.exitCode}），请在日志中查看详情")
             }
@@ -638,7 +784,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ephemeral.update { it.copy(isBootScriptInstalled = false) }
                 _toastMessage.tryEmit("已触发 $iface 恢复 DHCP")
                 delay(1500)
-                refreshNetwork(useRoot = true)
+                refreshNetwork(useRoot = true, fetchPublicIp = true)
             } else {
                 _toastMessage.tryEmit("恢复 DHCP 失败（退出码 ${result.exitCode}）")
             }

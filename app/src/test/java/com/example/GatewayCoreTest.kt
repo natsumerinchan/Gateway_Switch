@@ -492,4 +492,26 @@ class GatewayCoreTest {
         assertEquals(Ipv6AddressScope.LINK_LOCAL, parsed[4].scope)
         assertEquals("fe80::2b:d1ff:fecb:c08f", parsed[4].address)
     }
+
+    @Test
+    fun parsePublicIpResponseValidatesStrictly() {
+        assertEquals("203.0.113.42", NetworkInspector.parsePublicIpResponse("203.0.113.42\n", isIpv6 = false))
+        assertEquals("203.0.113.42", NetworkInspector.parsePublicIpResponse("  203.0.113.42 \r\n", isIpv6 = false))
+        assertEquals(
+            "240e:3b1:5c53:b1e0::1",
+            NetworkInspector.parsePublicIpResponse("240e:3b1:5c53:b1e0::1\n", isIpv6 = true),
+        )
+
+        // Family mismatch rejected
+        assertNull(NetworkInspector.parsePublicIpResponse("240e:3b1::1\n", isIpv6 = false))
+        assertNull(NetworkInspector.parsePublicIpResponse("203.0.113.42\n", isIpv6 = true))
+
+        // Zone ID, HTML/error pages, empty/null rejected
+        assertNull(NetworkInspector.parsePublicIpResponse("fe80::1%wlan0\n", isIpv6 = true))
+        assertNull(NetworkInspector.parsePublicIpResponse("<html>502 Bad Gateway</html>", isIpv6 = false))
+        assertNull(NetworkInspector.parsePublicIpResponse("error", isIpv6 = true))
+        assertNull(NetworkInspector.parsePublicIpResponse("   \n", isIpv6 = false))
+        assertNull(NetworkInspector.parsePublicIpResponse(null, isIpv6 = true))
+    }
 }
+

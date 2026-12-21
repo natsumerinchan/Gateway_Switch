@@ -41,6 +41,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -52,6 +53,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.AppTab
 import com.example.ui.MainUiState
@@ -80,6 +84,17 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
+
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            viewModel.onAppResumed()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
 
                 LaunchedEffect(Unit) {
                     viewModel.toastMessage.collect { msg ->
@@ -243,7 +258,8 @@ private fun GatewaySwitchApp(
                             AppTab.SWITCHBOARD -> SwitchboardScreen(
                                 state = state,
                                 onCheckRoot = viewModel::checkRootAndRefresh,
-                                onRefreshNetwork = { viewModel.refreshNetwork() },
+                                onRefreshNetwork = { viewModel.refreshNetwork(fetchPublicIp = true) },
+                                onRefreshPublicIps = viewModel::refreshPublicIps,
                                 onSelectInterface = viewModel::selectInterface,
                                 onSaveCurrentAsProfile = { viewModel.openNewProfileEditor(fromCurrentNetwork = true) },
                                 onCreateNewProfile = { viewModel.openNewProfileEditor(fromCurrentNetwork = false) },

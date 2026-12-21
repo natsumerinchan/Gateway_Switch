@@ -5,13 +5,20 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.NetworkInterface
+import java.net.URL
 import java.util.Collections
+import javax.net.ssl.HttpsURLConnection
 
 class NetworkInspector(
     private val context: Context,
@@ -344,7 +351,71 @@ class NetworkInspector(
         return v4 to v6
     }
 
+    suspend fun fetchPublicIps(): PublicIpState = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val v4Deferred = async { fetchSinglePublicIp(PUBLIC_IPV4_URL, isIpv6 = false) }
+            val v6Deferred = async { fetchSinglePublicIp(PUBLIC_IPV6_URL, isIpv6 = true) }
+            PublicIpState(
+                ipv4 = v4Deferred.await(),
+                ipv6 = v6Deferred.await(),
+                isFetching = false,
+                fetchedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    private fun fetchSinglePublicIp(urlString: String, isIpv6: Boolean): String? {
+        var connection: HttpsURLConnection? = null
+        return try {
+            val url = URL(urlString)
+            val conn = (url.openConnection() as? HttpsURLConnection) ?: return null
+            connection = conn
+            conn.instanceFollowRedirects = false
+            conn.requestMethod = "GET"
+            conn.connectTimeout = PUBLIC_IP_TIMEOUT_MS
+            conn.readTimeout = PUBLIC_IP_TIMEOUT_MS
+            conn.useCaches = false
+            conn.setRequestProperty("Cache-Control", "no-cache")
+            conn.setRequestProperty("User-Agent", "GatewaySwitch/1.0")
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+
+            val body = conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(PUBLIC_IP_MAX_BYTES)
+                var total = 0
+                while (total < PUBLIC_IP_MAX_BYTES) {
+                    val read = input.read(buf, 0, PUBLIC_IP_MAX_BYTES - total)
+                    if (read == -1) break
+                    out.write(buf, 0, read)
+                    total += read
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
+            parsePublicIpResponse(body, isIpv6 = isIpv6)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { connection?.disconnect() }
+        }
+    }
+
     companion object {
+        const val PUBLIC_IPV4_URL = "https://ipv4.icanhazip.com"
+        const val PUBLIC_IPV6_URL = "https://ipv6.icanhazip.com"
+        private const val PUBLIC_IP_TIMEOUT_MS = 5000
+        private const val PUBLIC_IP_MAX_BYTES = 128
+
+        internal fun parsePublicIpResponse(raw: String?, isIpv6: Boolean): String? {
+            val clean = raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return null
+            return if (isIpv6) {
+                if (!clean.contains('%') && IpValidator.isValidIpv6(clean)) clean else null
+            } else {
+                if (IpValidator.isValidIpv4(clean)) clean else null
+            }
+        }
+
         private val EXCLUDED_PREFIXES = listOf(
             "dummy",
             "rmnet",

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Router
@@ -83,6 +84,7 @@ import com.example.core.IpValidator
 import com.example.core.Ipv6AddressInfo
 import com.example.core.Ipv6AddressScope
 import com.example.core.NetworkInspector
+import com.example.core.PublicIpState
 import com.example.ui.MainUiState
 import com.example.ui.components.MetricCell
 import com.example.ui.components.NativeScrollContainer
@@ -102,6 +104,7 @@ fun SwitchboardScreen(
     state: MainUiState,
     onCheckRoot: () -> Unit,
     onRefreshNetwork: () -> Unit,
+    onRefreshPublicIps: () -> Unit,
     onSelectInterface: (String) -> Unit,
     onSaveCurrentAsProfile: () -> Unit,
     onCreateNewProfile: () -> Unit,
@@ -169,8 +172,12 @@ fun SwitchboardScreen(
         CurrentNetworkHeroCard(
             interfaces = state.interfaces,
             active = state.activeSnapshot,
+            publicIp = state.publicIp,
+            lastUpdatedAt = state.lastNetworkUpdatedAt,
+            isRealtimeMonitoring = state.isRealtimeMonitoring,
             isRestoringDhcp = state.isRestoringDhcp,
             onSelectInterface = onSelectInterface,
+            onRefreshPublicIps = onRefreshPublicIps,
             onSaveCurrentAsProfile = onSaveCurrentAsProfile,
             onRestoreDhcp = onRestoreDhcp,
         )
@@ -247,12 +254,17 @@ fun SwitchboardScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CurrentNetworkHeroCard(
     interfaces: List<InterfaceSnapshot>,
     active: InterfaceSnapshot,
+    publicIp: PublicIpState,
+    lastUpdatedAt: Long?,
+    isRealtimeMonitoring: Boolean,
     isRestoringDhcp: Boolean,
     onSelectInterface: (String) -> Unit,
+    onRefreshPublicIps: () -> Unit,
     onSaveCurrentAsProfile: () -> Unit,
     onRestoreDhcp: () -> Unit,
 ) {
@@ -358,6 +370,36 @@ private fun CurrentNetworkHeroCard(
                         text = "双栈 IPv6",
                         color = MaterialTheme.colorScheme.secondary,
                     )
+                }
+            }
+
+            if (isRealtimeMonitoring || lastUpdatedAt != null) {
+                val formattedTime = remember(lastUpdatedAt) {
+                    lastUpdatedAt?.let {
+                        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it))
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("realtime_monitor_status"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (isRealtimeMonitoring) {
+                        SmallTagPill(
+                            text = "● ${stringResource(R.string.status_realtime_monitoring)}",
+                            color = StatusSuccess,
+                        )
+                    }
+                    if (formattedTime != null) {
+                        Text(
+                            text = "更新于 $formattedTime",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                    }
                 }
             }
 
@@ -516,6 +558,12 @@ private fun CurrentNetworkHeroCard(
                 }
             }
 
+            // Public IPv4 / IPv6 exit address section (icanhazip.com)
+            PublicIpSection(
+                publicIp = publicIp,
+                onRefresh = onRefreshPublicIps,
+            )
+
             // Action row
             DisableSelection {
                 Row(
@@ -570,6 +618,143 @@ private fun CurrentNetworkHeroCard(
             }
         }
         }
+    }
+}
+
+@Composable
+private fun PublicIpSection(
+    publicIp: PublicIpState,
+    onRefresh: () -> Unit,
+) {
+    val noneText = stringResource(R.string.value_none)
+    val fetchingText = stringResource(R.string.status_fetching)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("public_ip_section"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = stringResource(R.string.label_public_ip_section),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            DisableSelection {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("refresh_public_ip_button"),
+                ) {
+                    if (publicIp.isFetching) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.refresh_public_ip_desc),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.background.copy(alpha = 0.62f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PublicIpRow(
+                    label = stringResource(R.string.label_public_ipv4),
+                    value = publicIp.ipv4 ?: if (publicIp.isFetching) fetchingText else noneText,
+                    isAvailable = publicIp.ipv4 != null,
+                    isLoading = publicIp.isFetching && publicIp.ipv4 == null,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    compactMono = false,
+                    testTag = "public_ipv4_value",
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
+                PublicIpRow(
+                    label = stringResource(R.string.label_public_ipv6),
+                    value = publicIp.ipv6 ?: if (publicIp.isFetching) fetchingText else noneText,
+                    isAvailable = publicIp.ipv6 != null,
+                    isLoading = publicIp.isFetching && publicIp.ipv6 == null,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    compactMono = true,
+                    testTag = "public_ipv6_value",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublicIpRow(
+    label: String,
+    value: String,
+    isAvailable: Boolean,
+    isLoading: Boolean,
+    accentColor: Color,
+    compactMono: Boolean,
+    testTag: String,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = if (compactMono && isAvailable) {
+                MonoValueStyle.copy(
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.5.sp,
+                    letterSpacing = (-0.25).sp,
+                )
+            } else {
+                MonoValueStyle
+            },
+            color = when {
+                isAvailable -> accentColor
+                isLoading -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            },
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(testTag),
+        )
     }
 }
 

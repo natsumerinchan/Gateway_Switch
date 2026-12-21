@@ -24,6 +24,13 @@
     <string name="label_ipv6_gateway">IPv6 网关</string>
     <string name="label_ipv6_dns">IPv6 DNS</string>
     <string name="label_ipv6_address">IPv6 地址</string>
+    <string name="label_public_ip_section">公网ip地址</string>
+    <string name="label_public_ipv4">公网 IPv4</string>
+    <string name="label_public_ipv6">公网 IPv6</string>
+    <string name="refresh_public_ip_desc">刷新公网出口地址</string>
+    <string name="status_realtime_monitoring">实时监测</string>
+    <string name="status_fetching">检测中…</string>
+    <string name="value_none">无</string>
     <string name="topology_label_device">本机</string>
     <string name="topology_label_gateway">网关</string>
     <string name="topology_label_dns">DNS</string>
