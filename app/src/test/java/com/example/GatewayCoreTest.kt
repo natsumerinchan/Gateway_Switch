@@ -3,10 +3,12 @@ package com.example
 import com.example.core.DnsQueryClient
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
+import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.Ipv6AddressScope
 import com.example.core.NetworkInspector
 import com.example.core.TracerouteIpMode
+import com.example.core.WifiAutomationCoordinator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -162,6 +164,8 @@ class GatewayCoreTest {
         assertTrue(bootScript.startsWith("#!/system/bin/sh"))
         assertTrue(bootScript.contains("BOOT_DELAY=15"))
         assertTrue(bootScript.contains("sys.boot_completed"))
+        assertTrue(bootScript.contains("sys.user.0.ce_available"))
+        assertTrue(bootScript.contains("RUNNING_UNLOCKED"))
         assertTrue(bootScript.contains("pm path \"\$TARGET_PKG\""))
         assertTrue(bootScript.contains("TARGET_PKG='com.aistudio.gatewayswitch.rkpwzm'"))
         assertTrue(
@@ -568,6 +572,55 @@ class GatewayCoreTest {
         assertTrue(switchScript.contains("svc wifi disable"))
         assertTrue(switchScript.contains("svc wifi enable"))
         assertFalse(switchScript.contains("rm -f '${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}'"))
+    }
+
+    @Test
+    fun isProfileActiveOnSnapshotDetectsPostRebootResetAndNatDns() {
+        val profile = GatewayProfile(
+            name = "旁路由",
+            interfaceName = "wlan0",
+            keepCurrentIpv4 = true,
+            ipv4Gateway = "192.168.1.2",
+            ipv4Dns = "192.168.1.2, 223.5.5.5",
+            ipv6Enabled = true,
+            ipv6Gateway = "fe80::2",
+            ipv6Dns = "fe80::2",
+            wifiSsidMatchEnabled = true,
+            matchedWifiSsids = "Home",
+            isLastApplied = true, // Stale persisted flag from before reboot!
+        )
+
+        // Fresh post-reboot DHCP state: MUST return false so auto-apply re-runs!
+        val dhcpSnap = InterfaceSnapshot(
+            interfaceName = "wlan0",
+            isUp = true,
+            ipv4Address = "192.168.1.120",
+            ipv4Gateway = "192.168.1.1",
+            ipv4DnsServers = listOf("192.168.1.1"),
+            ipv6Gateway = "fe80::1",
+            ipv6DnsServers = listOf("fe80::1"),
+        )
+        assertFalse(WifiAutomationCoordinator.isProfileActiveOnSnapshot(profile, dhcpSnap))
+
+        // NAT DNS redirect active + gateways match -> returns true (no duplicate apply)
+        val natActiveSnap = InterfaceSnapshot(
+            interfaceName = "wlan0",
+            isUp = true,
+            ipv4Address = "192.168.1.120",
+            ipv4Gateway = "192.168.1.2",
+            ipv4DnsServers = listOf("192.168.1.2"),
+            ipv6Gateway = "FE80::2%wlan0",
+            ipv6DnsServers = listOf("fe80::2"),
+            activeDnsOverrideNote = "IPv4 DNS NAT 重定向 · IPv6 DNS NAT 重定向",
+        )
+        assertTrue(WifiAutomationCoordinator.isProfileActiveOnSnapshot(profile, natActiveSnap))
+
+        // Gateway matches but DNS reverted to DHCP -> returns false
+        val partialSnap = natActiveSnap.copy(
+            ipv4DnsServers = listOf("192.168.1.1"),
+            activeDnsOverrideNote = "",
+        )
+        assertFalse(WifiAutomationCoordinator.isProfileActiveOnSnapshot(profile, partialSnap))
     }
 }
 

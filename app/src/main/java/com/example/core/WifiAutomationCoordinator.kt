@@ -5,7 +5,6 @@ import com.example.data.GatewayRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 sealed interface WifiAutomationEvent {
     data class Toast(val message: String) : WifiAutomationEvent
@@ -13,21 +12,39 @@ sealed interface WifiAutomationEvent {
     data class AutoRestoredDhcp(val interfaceName: String) : WifiAutomationEvent
 }
 
+enum class WifiEvaluateOutcome {
+    IDLE,
+    APPLIED,
+    ALREADY_ACTIVE,
+    RESTORED_DHCP,
+    PENDING_NETWORK,
+    SKIPPED_COOLDOWN,
+    FAILED,
+}
+
 /**
  * Shared, mutex-guarded state machine for Wi-Fi SSID matching and disconnect auto-DHCP restore.
  * Shared between `MainViewModel` and `WifiMonitorService` so foreground UI and background service
  * never execute duplicate or racing Root shell actions.
+ *
+ * Importantly, auto-apply decisions verify **live kernel/network state** via [isProfileActiveOnSnapshot]
+ * rather than trusting Room's persisted `isLastApplied` flag alone — because Android resets runtime
+ * routes and `iptables GWSW_DNS` rules on every reboot while `isLastApplied` remains `true` in DB.
  */
 object WifiAutomationCoordinator {
 
     private const val SWITCH_COOLDOWN_MS = 20_000L
     private const val DISCONNECT_COOLDOWN_MS = 10_000L
+    private const val APPLY_RETRY_COOLDOWN_MS = 15_000L
 
     private val mutex = Mutex()
     private var previousWifiSsid: String? = null
     private var lastAutoAppliedSsid: String? = null
     private var suppressedAutoApplySsid: String? = null
     private var lastAutoRestoredAtMs: Long = 0L
+    private var lastAutoApplyAttemptSsid: String? = null
+    private var lastAutoApplyAttemptProfileId: Long? = null
+    private var lastAutoApplyAttemptAtMs: Long = 0L
 
     private val _events = MutableSharedFlow<WifiAutomationEvent>(extraBufferCapacity = 16)
     val events = _events.asSharedFlow()
@@ -38,6 +55,9 @@ object WifiAutomationCoordinator {
 
     fun markAppliedManually(ssid: String?) {
         suppressedAutoApplySsid = null
+        lastAutoApplyAttemptSsid = null
+        lastAutoApplyAttemptProfileId = null
+        lastAutoApplyAttemptAtMs = 0L
         if (ssid != null) {
             lastAutoAppliedSsid = ssid
         }
@@ -46,6 +66,72 @@ object WifiAutomationCoordinator {
     fun markManualDhcpRestored(currentSsid: String?) {
         suppressedAutoApplySsid = currentSsid
         lastAutoAppliedSsid = null
+        lastAutoApplyAttemptSsid = null
+        lastAutoApplyAttemptProfileId = null
+        lastAutoApplyAttemptAtMs = 0L
+    }
+
+    /**
+     * Checks whether [profile]'s gateway, address (if static), and DNS rules appear to be
+     * actively enforced on [snapshot] based on root-enriched kernel/network inspection.
+     */
+    fun isProfileActiveOnSnapshot(
+        profile: GatewayProfile,
+        snapshot: InterfaceSnapshot,
+    ): Boolean {
+        if (!snapshot.isUp) return false
+        var checkedAny = false
+
+        val expectedV4Gw = profile.ipv4Gateway.trim()
+        if (expectedV4Gw.isNotEmpty()) {
+            checkedAny = true
+            if (snapshot.ipv4Gateway != expectedV4Gw) return false
+        }
+
+        if (!profile.keepCurrentIpv4) {
+            val expectedV4Addr = profile.ipv4Address.trim()
+            if (expectedV4Addr.isNotEmpty()) {
+                checkedAny = true
+                if (snapshot.ipv4Address != expectedV4Addr) return false
+            }
+        }
+
+        val expectedV4Dns = IpValidator.parseDnsList(profile.ipv4Dns)
+        if (expectedV4Dns.isNotEmpty()) {
+            checkedAny = true
+            val actualV4Dns = snapshot.ipv4DnsServers
+            val matches = if (snapshot.activeDnsOverrideNote.contains("IPv4 DNS NAT")) {
+                actualV4Dns.any { it == expectedV4Dns.first() }
+            } else {
+                expectedV4Dns.all { exp -> actualV4Dns.any { it == exp } }
+            }
+            if (!matches) return false
+        }
+
+        if (profile.ipv6Enabled) {
+            val expectedV6Gw = IpValidator.stripZoneId(profile.ipv6Gateway.trim())
+            if (expectedV6Gw.isNotEmpty()) {
+                checkedAny = true
+                val actualV6Gw = IpValidator.stripZoneId(snapshot.ipv6Gateway.trim())
+                if (!actualV6Gw.equals(expectedV6Gw, ignoreCase = true)) return false
+            }
+
+            val expectedV6Dns = IpValidator.parseDnsList(profile.ipv6Dns)
+                .map { IpValidator.stripZoneId(it).lowercase() }
+            if (expectedV6Dns.isNotEmpty()) {
+                checkedAny = true
+                val actualV6Dns = snapshot.ipv6DnsServers
+                    .map { IpValidator.stripZoneId(it).lowercase() }
+                val matches = if (snapshot.activeDnsOverrideNote.contains("IPv6 DNS NAT")) {
+                    actualV6Dns.any { it == expectedV6Dns.first() }
+                } else {
+                    expectedV6Dns.all { exp -> actualV6Dns.any { it == exp } }
+                }
+                if (!matches) return false
+            }
+        }
+
+        return checkedAny
     }
 
     fun resolveTargetInterface(
@@ -77,8 +163,8 @@ object WifiAutomationCoordinator {
         rootShell: RootShell,
         repository: GatewayRepository,
         preferences: AppPreferences,
-    ) {
-        if (!mutex.tryLock()) return
+    ): WifiEvaluateOutcome {
+        if (!mutex.tryLock()) return WifiEvaluateOutcome.SKIPPED_COOLDOWN
         try {
             val prevSsid = previousWifiSsid
             previousWifiSsid = currentSsid
@@ -89,6 +175,11 @@ object WifiAutomationCoordinator {
             if (currentSsid != lastAutoAppliedSsid) {
                 lastAutoAppliedSsid = null
             }
+            if (currentSsid != lastAutoApplyAttemptSsid) {
+                lastAutoApplyAttemptSsid = null
+                lastAutoApplyAttemptProfileId = null
+                lastAutoApplyAttemptAtMs = 0L
+            }
 
             val lastApplied = profiles.firstOrNull { it.isLastApplied }
 
@@ -97,21 +188,40 @@ object WifiAutomationCoordinator {
                     it.wifiSsidMatchEnabled && IpValidator.matchesWifiSsid(it, currentSsid)
                 }
                 if (matchedProfile != null) {
-                    if (suppressedAutoApplySsid == currentSsid) return
-                    if (lastApplied?.id == matchedProfile.id) {
-                        lastAutoAppliedSsid = currentSsid
-                        return
+                    if (suppressedAutoApplySsid == currentSsid) {
+                        return WifiEvaluateOutcome.IDLE
                     }
-                    applyMatchedProfile(
+
+                    val targetIface = resolveTargetInterface(matchedProfile, interfaces, preferredInterfaceName)
+                    val targetSnap = interfaces.firstOrNull { it.interfaceName == targetIface }
+
+                    // Right after boot or Wi-Fi association, interface may not have IPv4/netd table yet.
+                    if (targetSnap == null || !targetSnap.isUp || targetSnap.ipv4Address.isBlank()) {
+                        return WifiEvaluateOutcome.PENDING_NETWORK
+                    }
+
+                    // Verify actual live kernel state instead of trusting stale DB `isLastApplied` across reboots.
+                    if (isProfileActiveOnSnapshot(matchedProfile, targetSnap)) {
+                        lastAutoAppliedSsid = currentSsid
+                        return WifiEvaluateOutcome.ALREADY_ACTIVE
+                    }
+
+                    val now = System.currentTimeMillis()
+                    if (lastAutoApplyAttemptSsid == currentSsid &&
+                        lastAutoApplyAttemptProfileId == matchedProfile.id &&
+                        now - lastAutoApplyAttemptAtMs < APPLY_RETRY_COOLDOWN_MS
+                    ) {
+                        return WifiEvaluateOutcome.SKIPPED_COOLDOWN
+                    }
+
+                    return applyMatchedProfile(
                         profile = matchedProfile,
                         matchedSsid = currentSsid,
-                        interfaces = interfaces,
-                        preferredInterfaceName = preferredInterfaceName,
+                        targetIface = targetIface,
+                        snap = targetSnap,
                         rootShell = rootShell,
                         repository = repository,
-                        preferences = preferences,
                     )
-                    return
                 }
 
                 // Switched to an unmatched Wi-Fi: renew DHCP if previously applied profile requests it
@@ -121,32 +231,45 @@ object WifiAutomationCoordinator {
                     System.currentTimeMillis() - lastAutoRestoredAtMs >= SWITCH_COOLDOWN_MS
                 ) {
                     val targetIface = resolveTargetInterface(lastApplied, interfaces, preferredInterfaceName)
-                    restoreDhcpAuto(
-                        profile = lastApplied,
-                        interfaceName = targetIface,
-                        reconnectWifi = true,
-                        reasonLabel = "切换 Wi-Fi 自动恢复 DHCP（${prevSsid ?: "原 Wi-Fi"} → $currentSsid）",
-                        rootShell = rootShell,
-                        repository = repository,
-                    )
+                    val targetSnap = interfaces.firstOrNull { it.interfaceName == targetIface }
+                    val needsRestore = prevSsid != null ||
+                        targetSnap?.activeDnsOverrideNote?.isNotBlank() == true
+                    if (needsRestore) {
+                        return restoreDhcpAuto(
+                            profile = lastApplied,
+                            interfaceName = targetIface,
+                            reconnectWifi = true,
+                            reasonLabel = "切换 Wi-Fi 自动恢复 DHCP（${prevSsid ?: "原 Wi-Fi"} → $currentSsid）",
+                            rootShell = rootShell,
+                            repository = repository,
+                        )
+                    }
                 }
+                return WifiEvaluateOutcome.IDLE
             } else {
-                // Disconnected from Wi-Fi: clean NAT/override rules without forcibly re-enabling Wi-Fi
+                // Disconnected from Wi-Fi: clean NAT/override rules only if we actually were connected
+                // or a live DNS NAT override rule is present (prevents spurious log noise right after reboot).
                 if (lastApplied != null &&
                     lastApplied.wifiSsidMatchEnabled &&
                     lastApplied.autoRestoreDhcpOnDisconnect &&
                     System.currentTimeMillis() - lastAutoRestoredAtMs >= DISCONNECT_COOLDOWN_MS
                 ) {
                     val targetIface = resolveTargetInterface(lastApplied, interfaces, preferredInterfaceName)
-                    restoreDhcpAuto(
-                        profile = lastApplied,
-                        interfaceName = targetIface,
-                        reconnectWifi = false,
-                        reasonLabel = "Wi-Fi 断连自动恢复 DHCP（${prevSsid ?: "已断开"}）",
-                        rootShell = rootShell,
-                        repository = repository,
-                    )
+                    val targetSnap = interfaces.firstOrNull { it.interfaceName == targetIface }
+                    val needsCleanup = prevSsid != null ||
+                        targetSnap?.activeDnsOverrideNote?.isNotBlank() == true
+                    if (needsCleanup) {
+                        return restoreDhcpAuto(
+                            profile = lastApplied,
+                            interfaceName = targetIface,
+                            reconnectWifi = false,
+                            reasonLabel = "Wi-Fi 断连自动恢复 DHCP（${prevSsid ?: "已断开"}）",
+                            rootShell = rootShell,
+                            repository = repository,
+                        )
+                    }
                 }
+                return WifiEvaluateOutcome.IDLE
             }
         } finally {
             mutex.unlock()
@@ -156,25 +279,26 @@ object WifiAutomationCoordinator {
     private suspend fun applyMatchedProfile(
         profile: GatewayProfile,
         matchedSsid: String,
-        interfaces: List<InterfaceSnapshot>,
-        preferredInterfaceName: String,
+        targetIface: String,
+        snap: InterfaceSnapshot,
         rootShell: RootShell,
         repository: GatewayRepository,
-        preferences: AppPreferences,
-    ) {
+    ): WifiEvaluateOutcome {
         val selectedIfaces = IpValidator.parseInterfaceList(profile.interfaceName)
         val isAuto = GatewayCommandBuilder.isAutoInterface(profile.interfaceName)
         val isMulti = !isAuto && selectedIfaces.size > 1
-        val targetIface = resolveTargetInterface(profile, interfaces, preferredInterfaceName)
-        val snap = interfaces.firstOrNull { it.interfaceName == targetIface }
         val scriptResult = GatewayCommandBuilder.buildApplyScript(
             profile = profile,
-            knownNetId = if (isMulti) null else snap?.netId,
-            existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
-            existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
+            knownNetId = if (isMulti) null else snap.netId,
+            existingIpv4Dns = snap.ipv4DnsServers,
+            existingIpv6Dns = snap.ipv6DnsServers,
             overrideInterfaceName = if (isAuto) targetIface else null,
         )
-        if (scriptResult.isFailure) return
+        if (scriptResult.isFailure) return WifiEvaluateOutcome.FAILED
+
+        lastAutoApplyAttemptSsid = matchedSsid
+        lastAutoApplyAttemptProfileId = profile.id
+        lastAutoApplyAttemptAtMs = System.currentTimeMillis()
 
         val result = rootShell.execute(scriptResult.getOrThrow(), timeoutSeconds = 25)
         repository.recordExecutionLog(
@@ -182,13 +306,16 @@ object WifiAutomationCoordinator {
             interfaceName = if (isMulti) selectedIfaces.joinToString(", ") else targetIface,
             result = result,
         )
-        if (result.isSuccess) {
+        return if (result.isSuccess) {
             repository.markApplied(profile.id)
             lastAutoAppliedSsid = matchedSsid
             _events.tryEmit(WifiAutomationEvent.Applied(profile.id, targetIface, matchedSsid))
             _events.tryEmit(WifiAutomationEvent.Toast("匹配 Wi-Fi「$matchedSsid」已自动切换至：${profile.name}"))
+            WifiEvaluateOutcome.APPLIED
         } else {
+            lastAutoAppliedSsid = null
             _events.tryEmit(WifiAutomationEvent.Toast("自动切换失败（退出码 ${result.exitCode}），请在日志中查看详情"))
+            WifiEvaluateOutcome.FAILED
         }
     }
 
@@ -199,27 +326,33 @@ object WifiAutomationCoordinator {
         reasonLabel: String,
         rootShell: RootShell,
         repository: GatewayRepository,
-    ) {
+    ): WifiEvaluateOutcome {
         val scriptResult = GatewayCommandBuilder.buildAutoRestoreDhcpScript(
             interfaceName = interfaceName,
             reconnectWifi = reconnectWifi,
         )
-        if (scriptResult.isFailure) return
+        if (scriptResult.isFailure) return WifiEvaluateOutcome.FAILED
 
         lastAutoRestoredAtMs = System.currentTimeMillis()
         lastAutoAppliedSsid = null
+        lastAutoApplyAttemptSsid = null
+        lastAutoApplyAttemptProfileId = null
+        lastAutoApplyAttemptAtMs = 0L
+
         val result = rootShell.execute(scriptResult.getOrThrow(), timeoutSeconds = 20)
         repository.recordExecutionLog(
             profileName = reasonLabel,
             interfaceName = interfaceName,
             result = result,
         )
-        if (result.isSuccess) {
+        return if (result.isSuccess) {
             repository.clearAppliedFlags()
             _events.tryEmit(WifiAutomationEvent.AutoRestoredDhcp(interfaceName))
             _events.tryEmit(WifiAutomationEvent.Toast("$reasonLabel（${profile.name}）"))
+            WifiEvaluateOutcome.RESTORED_DHCP
         } else {
             _events.tryEmit(WifiAutomationEvent.Toast("自动恢复 DHCP 失败（退出码 ${result.exitCode}），请查看日志"))
+            WifiEvaluateOutcome.FAILED
         }
     }
 }

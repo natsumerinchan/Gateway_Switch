@@ -22,6 +22,7 @@ import com.example.R
 import com.example.core.NetworkInspector
 import com.example.core.RootShell
 import com.example.core.WifiAutomationCoordinator
+import com.example.core.WifiEvaluateOutcome
 import com.example.data.AppDatabase
 import com.example.data.AppPreferences
 import com.example.data.GatewayRepository
@@ -148,32 +149,67 @@ class WifiMonitorService : Service() {
         debounceJob?.cancel()
         debounceJob = serviceScope.launch {
             delay(initialDelayMs)
-            val hasRoot = rootShell.checkRootAccess()
-            if (!hasRoot) {
-                updateNotification(getString(R.string.service_notification_no_root))
+            var rootRetries = 0
+            var networkRetries = 0
+            var failRetries = 0
+            while (true) {
+                val hasRoot = rootShell.checkRootAccess()
+                if (!hasRoot) {
+                    updateNotification(getString(R.string.service_notification_no_root))
+                    if (rootRetries < MAX_ROOT_RETRIES) {
+                        rootRetries++
+                        delay(4_000L)
+                        continue
+                    }
+                    return@launch
+                }
+                val list = inspector.inspectAllInterfaces(useRootEnrichment = true)
+                val wifiIface = list.firstOrNull { NetworkInspector.isLikelyWifiInterface(it.interfaceName) }?.interfaceName
+                val ssid = inspector.detectCurrentWifiSsid(useRoot = true, wifiInterfaceName = wifiIface)
+                val profiles = repository.profiles.first()
+                val statusText = if (ssid != null) {
+                    getString(R.string.service_notification_wifi_connected, ssid)
+                } else {
+                    getString(R.string.service_notification_wifi_disconnected)
+                }
+                updateNotification(statusText)
+                val outcome = WifiAutomationCoordinator.evaluate(
+                    currentSsid = ssid,
+                    interfaces = list,
+                    preferredInterfaceName = list.firstOrNull { it.isDefaultActive }?.interfaceName
+                        ?: wifiIface
+                        ?: "wlan0",
+                    profiles = profiles,
+                    rootShell = rootShell,
+                    repository = repository,
+                    preferences = preferences,
+                )
+                when (outcome) {
+                    WifiEvaluateOutcome.PENDING_NETWORK -> {
+                        if (networkRetries < MAX_NETWORK_RETRIES) {
+                            networkRetries++
+                            delay(3_000L)
+                            continue
+                        }
+                    }
+                    WifiEvaluateOutcome.FAILED -> {
+                        if (failRetries < MAX_APPLY_RETRIES) {
+                            failRetries++
+                            delay(6_000L)
+                            continue
+                        }
+                    }
+                    WifiEvaluateOutcome.SKIPPED_COOLDOWN -> {
+                        if (networkRetries < 2) {
+                            networkRetries++
+                            delay(3_000L)
+                            continue
+                        }
+                    }
+                    else -> Unit
+                }
                 return@launch
             }
-            val list = inspector.inspectAllInterfaces(useRootEnrichment = true)
-            val wifiIface = list.firstOrNull { NetworkInspector.isLikelyWifiInterface(it.interfaceName) }?.interfaceName
-            val ssid = inspector.detectCurrentWifiSsid(useRoot = true, wifiInterfaceName = wifiIface)
-            val profiles = repository.profiles.first()
-            val statusText = if (ssid != null) {
-                getString(R.string.service_notification_wifi_connected, ssid)
-            } else {
-                getString(R.string.service_notification_wifi_disconnected)
-            }
-            updateNotification(statusText)
-            WifiAutomationCoordinator.evaluate(
-                currentSsid = ssid,
-                interfaces = list,
-                preferredInterfaceName = list.firstOrNull { it.isDefaultActive }?.interfaceName
-                    ?: wifiIface
-                    ?: "wlan0",
-                profiles = profiles,
-                rootShell = rootShell,
-                repository = repository,
-                preferences = preferences,
-            )
         }
     }
 
@@ -227,6 +263,9 @@ class WifiMonitorService : Service() {
         const val ACTION_STOP = "com.example.action.STOP_WIFI_MONITOR"
         private const val CHANNEL_ID = "wifi_monitor_channel"
         private const val NOTIFICATION_ID = 2001
+        private const val MAX_ROOT_RETRIES = 6
+        private const val MAX_NETWORK_RETRIES = 8
+        private const val MAX_APPLY_RETRIES = 2
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
