@@ -27,7 +27,7 @@
     <string name="label_public_ip_section">公网ip地址</string>
     <string name="label_public_ipv4">公网 IPv4</string>
     <string name="label_public_ipv6">公网 IPv6</string>
-    <string name="refresh_public_ip_desc">刷新公网出口地址</string>
+    <string name="refresh_public_ip_desc">刷新公网ip地址</string>
     <string name="status_realtime_monitoring">实时监测</string>
     <string name="status_fetching">检测中…</string>
     <string name="value_none">无</string>
@@ -171,7 +171,7 @@
     <string name="about_feature_logs_desc">本地记录每次切换与重置的脚本、输出、退出码与耗时，界面内容均可长按自由复制。</string>
     <string name="about_repo_title">开源项目地址</string>
     <string name="about_repo_desc">欢迎前往 GitHub 查看源码、提交 Issue 或参与改进。</string>
-    <string name="about_open_github">打开 GitHub</string>
+    <string name="about_open_github">访问仓库</string>
     <string name="about_copy_link">复制链接</string>
     <string name="about_open_browser_failed">未找到可用的浏览器应用</string>
     <string name="about_license_title">开源许可证 (MIT)</string>
