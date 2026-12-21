@@ -1,6 +1,6 @@
 # ![](app/src/main/res/mipmap-hdpi/ic_launcher.png) 网关切换器 (Gateway Switch)
 
-一个基于 **Kotlin + Jetpack Compose + Material 3** 的 Android Root 局域网网关切换工具。支持一键切换指定网卡（如 `wlan0`、`eth0`）的 IPv4 地址、IPv4 网关、IPv4 DNS 以及 IPv6 网关、IPv6 DNS，支持多套配置方案管理、执行日志审计、开机自启脚本（`/data/adb/service.d/`）以及常用网络诊断工具。
+一个基于 **Kotlin + Jetpack Compose + Material 3** 的 Android Root 局域网网关切换工具。支持一键切换指定网卡（支持 `auto` 自动模式、多网卡勾选及任意网卡名）的 IPv4 地址、IPv4 网关、IPv4 DNS 以及 IPv6 网关、IPv6 DNS；支持 **Wi-Fi 名称（SSID）匹配自动应用、断连自动恢复 DHCP、后台常驻监测、通知栏内容自定义、开机保底拉起脚本**，并内置执行日志审计与常用网络诊断工具。
 
 ![](public/assets/aistudio/IMG_20261221_005414.jpg)
 
@@ -9,52 +9,78 @@
 ## 核心功能
 
 ### 切换面板
-- **实时网络状态监测与公网出口检测**：通过 `ConnectivityManager.NetworkCallback` 自动监测当前活跃网卡（`wlan0`、`eth0` 等）、IP 地址、网关与 DNS 变化，同时对比 **Linux 内核实际生效值**（`ip addr` / `ip route` / `dumpsys dnsresolver` / `GWSW_DNS` NAT 链）与 **Android 系统设置缓存值**，并通过 `https://ipv4.icanhazip.com` / `https://ipv6.icanhazip.com` 获取实际公网 IPv4 / IPv6 出口地址（获取失败时显示为“无”）。
+- **实时网络状态监测与公网出口检测**：通过 `ConnectivityManager.NetworkCallback` 自动监测当前活跃网卡（`wlan0`、`eth0`、`enx*`、`usb0` 等）、IPv4 地址、全部 IPv6 地址（公网、临时、ULA、链路本地）、网关与 DNS 变化，对比 **Linux 内核实际生效值**（`ip addr` / `ip route` / `dumpsys dnsresolver` / `GWSW_DNS` NAT 链）与 **Android 系统设置缓存值**，并通过 `https://ipv4.icanhazip.com` / `https://ipv6.icanhazip.com` 获取实际公网 IPv4 / IPv6 出口地址（获取失败时显示为“无”）。
 - **动态路由拓扑动画**：直观展示当前网卡、默认网关与 DNS 的连接状态（含 IPv6 双栈标识）。
-- **一键切换配置方案**：
+- **配置方案管理与一键切换**：
   - 支持「仅切换网关/DNS（保留当前 IPv4）」与「完整静态 IPv4 配置」两种模式，适合旁路由（如 OpenWrt）与主路由快速切换。
   - 支持同时配置 IPv6 网关（兼容 `fe80::` 链路本地地址与全球单播地址）及 IPv6 DNS。
-  - 内置快捷 DNS 填入，所有输入均经过严格的 IPv4/IPv6/CIDR/接口名校验，防止 Shell 命令注入。
+  - 目标网卡支持 `auto` 共用模式、多网卡勾选（与 `auto` 互斥）以及逗号分隔自定义网卡名。
+  - 内置快捷 DNS 填入，所有输入均经过严格的 IPv4 / IPv6 / CIDR / 接口名 / SSID 校验，防止 Shell 命令注入。
   - 无 Root 权限时仍可保存方案并预览/复制完整的 Shell 脚本手动执行。
-- **一键恢复 DHCP**：卸载本工具添加的 DNS NAT 重定向链与 `/data/adb/service.d/` 开机脚本；Wi-Fi 会重启接口重连，以太网会备份并移除系统静态配置文件（`ipconfig.txt`）后触发链路重协商。
+- **Wi-Fi 条件匹配与断连恢复 DHCP**：
+  - 可为方案开启「匹配到指定 Wi-Fi 才应用」（支持多个 SSID，Root 下通过系统命令读取，无需授予定位权限）。
+  - 支持「断连自动触发恢复 DHCP」：断开匹配 Wi-Fi 时自动清理 DNS NAT 覆盖规则（不强开 Wi-Fi）；切换到其他未匹配 Wi-Fi 时自动重新获取 DHCP。
+  - 当多个方案绑定相同网卡与 Wi-Fi 名称时，自动优先应用其中最近一次应用过的方案（按 `lastAppliedAt` 降序，恢复 DHCP 或切换其他 Wi-Fi 后依然保留记忆）。
+  - 自动应用前会校验当前内核实际路由与 DNS 状态，而非仅依赖数据库 `isLastApplied` 标记，确保设备重启后也能重新自动生效。
+- **一键恢复 DHCP**：卸载本工具添加的 DNS NAT 重定向链；Wi-Fi 会重启接口重连，以太网会备份并移除系统静态配置文件（`ipconfig.txt`）后触发链路重协商。**恢复 DHCP 不会移除 `/data/adb/service.d/` 保底拉起脚本**。
 
 ### 日志
-- 完整记录每次一键切换、恢复 DHCP 及开机脚本写入/移除的命令内容、退出码、耗时以及终端标准输出/错误输出。
+- 完整记录每次手动切换、Wi-Fi 自动应用、恢复 DHCP 及保底脚本写入/移除的命令内容、退出码、耗时以及终端标准输出/错误输出。
 - 支持一键复制或清空日志。
 
 ### 工具与诊断
 - **Root 运行环境检测**：实时检测 `su` 授权状态并刷新内核网络视图。
-- **开机自动应用上次方案（Magisk / KernelSU / APatch）**：
-  - 将上次应用的方案生成为可执行脚本写入 `/data/adb/service.d/99-gateway-switch.sh`（权限 `0755`）。
-  - 脚本在独立后台子 Shell 中等待 `sys.boot_completed=1`、按用户设置的延迟时间（5 / 15 / 30 / 60 秒）等待目标网卡与策略路由表就绪后执行，不阻塞开机流程。
-  - 开机执行日志输出至 `/data/adb/gateway-switch.log`，可在工具页直接预览开机脚本或查看开机日志。
-  - 切换新方案或修改等待时间时自动同步脚本；关闭开关或恢复 DHCP 时自动移除脚本。
-- **网关连通性检测**：支持对 IPv4 / IPv6 网关及公共 DNS 执行 `ping` / `ping6` 延迟测试。
-- **DNS 解析测试 (`nslookup`)**：支持留空走系统默认解析（遵循策略/NAT DNS 重定向），或指定任意 IPv4/IPv6 DNS 服务器直接发起 UDP DNS（A / AAAA、TTL、耗时）查询，兼容缺少 `nslookup` 命令的设备。
-- **路由追踪 (`traceroute`)**：支持 8 / 15 / 25 跳配置，优先调用系统或 BusyBox 的 `traceroute`/`traceroute6`，缺失时自动回退为 `ping`/`ping6` 递增 TTL 探测，并标明当前探测使用的路由表范围（Root `main` 表 / 普通权限 APP 表）。
+- **一键恢复 DHCP** 与脚本预览。
 - **子网掩码 / CIDR 双向换算**。
+- **网关连通性检测**：支持对 IPv4 / IPv6 网关及公共 DNS 执行 `ping` / `ping6` 延迟测试（兼容 `fe80::` 链路本地地址自动绑定接口作用域）。
+- **DNS 解析测试 (`nslookup`)**：支持留空走系统默认解析（遵循策略/NAT DNS 重定向），或指定任意 IPv4/IPv6 DNS 服务器直接发起 UDP DNS（A / AAAA、TTL、耗时）查询，兼容缺少 `nslookup` 命令的设备。
+- **路由追踪 (`traceroute`)**：支持 IPv4 / IPv6 / 自动模式与 8 / 15 / 25 跳配置，优先调用系统或 BusyBox 的 `traceroute`/`traceroute6`，缺失时自动回退为 `ping`/`ping6` 递增 TTL 探测，并标明当前探测使用的路由表范围（Root `main` 表 / 普通权限 APP 表）。
 - **只读路由表查看**：导出 `ip rule`、IPv4/IPv6 路由表、`ip addr` 与 `GWSW_DNS` NAT 规则。
+
+### 设置
+- **自动配置总开关**：可随时开启或暂停 Wi-Fi 匹配自动应用与断连自动恢复 DHCP；暂停后仍保留实时监测、状态栏显示与手动一键切换，重新开启后会立即重新检测并匹配应用。
+- **通知栏显示内容自定义**：内置实时预览，可自由勾选后台常驻通知中展示的内容（展开通知通过 `BigTextStyle` 显示多行详情，修改后立即刷新生效）：
+  - 自动配置状态与当前方案
+  - Wi-Fi 名称（SSID）
+  - 活动网卡与 IPv4 地址
+  - IPv4 网关
+  - IPv4 DNS
+  - IPv6 网关与 DNS
+  - 最后更新时间（`HH:mm:ss`）
+- **后台保活与自启权限**：
+  - 开关后台常驻 Wi-Fi 监测前台服务（`WifiMonitorService`），支持熄屏与后台持续监听并在开机后配合 `BootCompletedReceiver` 自动恢复。
+  - 一键跳转「忽略电池优化（完全允许后台行为）」、通知权限以及国产定制系统（ColorOS / HyperOS / HarmonyOS / OriginOS 等）自启与后台管理页面。
+- **开机拉起应用后台（`/data/adb/service.d/` 保底自启）**：
+  - 当系统自启动策略被拦截时，作为保底措施将轻量脚本写入 `/data/adb/service.d/99-gateway-switch.sh`（权限 `0755`）。
+  - 脚本不再固化具体方案或直接修改网关/DNS，而是在子 Shell 后台等待 `sys.boot_completed=1`、用户 0 解锁（`sys.user.0.ce_available` / `RUNNING_UNLOCKED`）、自定义等待秒数（5 / 15 / 30 / 60 秒）和 `pm path` 就绪后，通过 `am start-foreground-service`（失败回退 `am startservice`，最多重试 5 次）拉起后台监测服务；连上 Wi-Fi 后由应用自动应用匹配方案。
+  - 执行日志输出至 `/data/adb/gateway-switch.log`，可在设置页直接预览脚本或查看开机日志。
+
+### 关于
+- 展示应用简介、核心特性、MIT 开源许可证说明及 GitHub 仓库入口。
 
 ---
 
 ## 实现原理与兼容说明
 
-1. **避免 BusyBox `ip` 兼容问题**：脚本显式优先调用 Android 原生 `/system/bin/ip`，避免部分 Root 方案的 `service.d` 环境下调用到 BusyBox `ip` 导致大编号策略路由表（如 `1030`）报错。
+1. **避免 BusyBox `ip` 兼容问题**：脚本显式优先调用 Android 原生 `/system/bin/ip`，避免部分 Root 方案的环境下调用到 BusyBox `ip` 导致大编号策略路由表（如 `1030`）报错。
 2. **多策略路由表更新与防断网替换**：
    - 切换静态 IPv4 地址时采用 `ip -4 addr replace` 先添加后清理旧地址，避免 `netd` 销毁策略路由表。
    - 通过 `ip rule`、`ip route` 与 `/data/misc/net/rt_tables` 收集并解析目标网卡关联的全部策略路由表（排除 `local`/`main`/`default`/`unspec`），补全子网/主机直连路由并兼容 `onlink`，同时清理同表内残留的旧默认网关。
 3. **DNS 切换双机制**：
    - Android 7–9：优先调用 `ndc resolver setnetdns` + `flushnet`。
    - Android 10+（已移除 `ndc resolver setnetdns`）：自动回退到可逆的独立 NAT 链 `GWSW_DNS`（`iptables`/`ip6tables -t nat OUTPUT` 重定向 53 端口，并包含防回环 `-j RETURN` 规则）。若系统开启了私人 DNS（`private_dns_mode=hostname`），DoT 会绕过 53 端口重定向，脚本会给出提示。
-   - `service.d` 开机脚本不固化 `netId`，确保每次重启后动态获取最新 `netId`。
-4. **关于系统设置与部分调试工具的显示差异**：本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），不会改动 Android `ConnectivityService` 内存中的 `IpConfiguration`；因此系统设置界面及部分仅读取 Java 网络信息 API 的调试工具（如 PingTools）仍可能显示原DHCP/静态路由地址，不影响其他应用的实际路由走向。
+4. **Wi-Fi 自动匹配与断连恢复 DHCP**：
+   - 前台 `MainViewModel` 与后台 `WifiMonitorService` 共享带互斥锁的 `WifiAutomationCoordinator`，避免并发重复执行 Root 命令。
+   - 自动匹配优先过滤覆盖当前活动网卡的方案，并在多个候选方案中按 `lastAppliedAt` 降序选中最近一次应用过的方案，随后再依次参考 `isLastApplied`、`sortOrder` 与 `updatedAt`。
+   - 每次评估均核验实时内核路由与 DNS（而非仅看数据库标记），因此设备重启后若系统已回到 DHCP，即使数据库仍保留上次记录也会自动重新下发方案。
+5. **关于系统设置与部分调试工具的显示差异**：本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），不会改动 Android `ConnectivityService` 内存中的 `IpConfiguration`；因此系统设置界面及部分仅读取 Java 网络信息 API 的调试工具仍可能显示原 DHCP/静态路由地址，不影响其他应用的实际路由走向。
 
 ---
 
 ## 环境要求
 
 - Android 7.0+（`minSdk = 24`）
-- 已 Root 设备（Magisk / KernelSU / APatch 等），开机自启功能依赖 `/data/adb/service.d/` 目录
+- 已 Root 设备（Magisk / KernelSU / APatch 等），开机保底拉起脚本依赖 `/data/adb/service.d/` 目录
 - 构建环境：JDK 21、Gradle 9.3.1
 
 ---
@@ -91,24 +117,30 @@
 
 ```text
 app/src/main/java/com/example/
-├── MainActivity.kt               # 自适应导航入口（手机底部栏 / 大屏侧边栏）
+├── MainActivity.kt                    # 自适应导航入口（手机底部栏 / 大屏侧边栏）
 ├── core/
-│   ├── DnsQueryClient.kt         # 内置 UDP DNS (A/AAAA) 查询客户端
-│   ├── GatewayCommandBuilder.kt  # Root 切换、恢复 DHCP、诊断与 service.d 脚本生成
-│   ├── IpValidator.kt            # IPv4 / IPv6 / CIDR / 网卡名严格校验与换算
-│   ├── NetworkInspector.kt       # 系统 LinkProperties 与内核实时路由/DNS 读取
-│   ├── NetworkModels.kt          # 数据模型定义
-│   └── RootShell.kt              # su 进程执行封装（超时与并发流读取）
+│   ├── BackgroundMonitorHelper.kt     # 电池优化、通知权限与 OEM 自启设置跳转
+│   ├── DnsQueryClient.kt              # 内置 UDP DNS (A/AAAA) 查询客户端
+│   ├── GatewayCommandBuilder.kt       # Root 切换、恢复 DHCP、诊断与 service.d 脚本生成
+│   ├── IpValidator.kt                 # IPv4 / IPv6 / CIDR / 网卡名 / SSID 校验与换算
+│   ├── MonitorNotificationFormatter.kt # 后台常驻通知栏摘要与展开详情格式化
+│   ├── NetworkInspector.kt            # 系统 LinkProperties、内核实时路由/DNS、SSID 与公网 IP 检测
+│   ├── NetworkModels.kt               # 数据模型定义
+│   ├── RootShell.kt                   # su 进程执行封装（超时与并发流读取）
+│   └── WifiAutomationCoordinator.kt   # Wi-Fi 匹配、优先级选择、内核态校验与自动恢复协调器
 ├── data/
-│   ├── AppDatabase.kt            # Room 数据库
-│   ├── AppPreferences.kt         # 开机自启开关与延迟偏好
-│   ├── Daos.kt / Entities.kt     # 方案与执行日志表
-│   └── GatewayRepository.kt      # 数据仓库层
+│   ├── AppDatabase.kt                 # Room 数据库
+│   ├── AppPreferences.kt              # 自动配置开关、通知显示选项、后台监听与保底脚本偏好
+│   ├── Daos.kt / Entities.kt          # 方案与执行日志表
+│   └── GatewayRepository.kt           # 数据仓库层
+├── service/
+│   ├── BootCompletedReceiver.kt       # 系统开机广播拉起后台监测服务
+│   └── WifiMonitorService.kt          # 后台常驻 Wi-Fi 监测前台服务与自定义通知栏
 └── ui/
-    ├── MainViewModel.kt          # 状态管理与 Root/脚本编排
-    ├── components/               # 通用组件、拓扑动画、脚本预览弹窗
-    ├── screens/                  # 切换台、方案编辑器、日志、工具页
-    └── theme/                    # Material 3 主题、字体与配色
+    ├── MainViewModel.kt               # 状态管理与 Root/脚本/偏好编排
+    ├── components/                    # 通用组件、拓扑动画、脚本预览弹窗
+    ├── screens/                       # 切换面板、方案编辑器、日志、工具、设置、关于页
+    └── theme/                         # Material 3 主题、字体与配色
 ```
 
 ---
@@ -116,4 +148,3 @@ app/src/main/java/com/example/
 ## 开源许可证
 
 本项目基于 [MIT License](LICENSE) 开源。
-
