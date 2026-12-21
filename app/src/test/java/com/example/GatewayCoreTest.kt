@@ -725,6 +725,104 @@ class GatewayCoreTest {
         assertEquals("自动配置已暂停", emptyFallback.summaryText)
         assertEquals("自动配置已暂停", emptyFallback.expandedText)
     }
+
+    @Test
+    fun selectBestMatchedProfilePrefersActiveInterfaceAndLastApplied() {
+        val interfaces = listOf(
+            InterfaceSnapshot(interfaceName = "wlan0", isUp = true, isDefaultActive = true, ipv4Address = "192.168.1.10"),
+            InterfaceSnapshot(interfaceName = "eth0", isUp = true, isDefaultActive = false, ipv4Address = "192.168.2.10"),
+        )
+        // Profile A has lower sortOrder, B has newer lastAppliedAt (even after DHCP cleared isLastApplied),
+        // C is bound to eth0 with an even newer lastAppliedAt.
+        val profileA = GatewayProfile(
+            id = 1,
+            name = "主路由",
+            interfaceName = "wlan0",
+            wifiSsidMatchEnabled = true,
+            matchedWifiSsids = "Home",
+            isLastApplied = false,
+            lastAppliedAt = 1_000L,
+            sortOrder = 0,
+            updatedAt = 5_000L,
+        )
+        val profileB = GatewayProfile(
+            id = 2,
+            name = "旁路由",
+            interfaceName = "wlan0",
+            wifiSsidMatchEnabled = true,
+            matchedWifiSsids = "Home",
+            isLastApplied = false,
+            lastAppliedAt = 2_000L,
+            sortOrder = 1,
+            updatedAt = 3_000L,
+        )
+        val profileC = GatewayProfile(
+            id = 3,
+            name = "有线旁路由",
+            interfaceName = "eth0",
+            wifiSsidMatchEnabled = true,
+            matchedWifiSsids = "Home",
+            isLastApplied = false,
+            lastAppliedAt = 9_000L,
+            sortOrder = 0,
+            updatedAt = 9_000L,
+        )
+
+        // When wlan0 is active, profileC (eth0) is filtered out and profileB (newer lastAppliedAt) wins over A.
+        val pickedWifi = WifiAutomationCoordinator.selectBestMatchedProfile(
+            profiles = listOf(profileA, profileB, profileC),
+            currentSsid = "Home",
+            interfaces = interfaces,
+            preferredInterfaceName = "wlan0",
+        )
+        assertEquals(2L, pickedWifi?.id)
+
+        // An `auto` profile with the newest lastAppliedAt beats explicit wlan0 profiles.
+        val profileAuto = profileB.copy(id = 4, name = "自动旁路由", interfaceName = "auto", lastAppliedAt = 4_000L)
+        val pickedAuto = WifiAutomationCoordinator.selectBestMatchedProfile(
+            profiles = listOf(profileA, profileB, profileAuto),
+            currentSsid = "Home",
+            interfaces = interfaces,
+            preferredInterfaceName = "wlan0",
+        )
+        assertEquals(4L, pickedAuto?.id)
+
+        // When eth0 becomes default active, profileC (eth0) wins.
+        val ethActive = listOf(
+            InterfaceSnapshot(interfaceName = "wlan0", isUp = true, isDefaultActive = false, ipv4Address = "192.168.1.10"),
+            InterfaceSnapshot(interfaceName = "eth0", isUp = true, isDefaultActive = true, ipv4Address = "192.168.2.10"),
+        )
+        val pickedEth = WifiAutomationCoordinator.selectBestMatchedProfile(
+            profiles = listOf(profileA, profileB, profileC),
+            currentSsid = "Home",
+            interfaces = ethActive,
+            preferredInterfaceName = "wlan0",
+        )
+        assertEquals(3L, pickedEth?.id)
+
+        // When no profile has ever been applied, falls back to sortOrder ASC.
+        val neverApplied = listOf(
+            profileA.copy(id = 10, lastAppliedAt = null, sortOrder = 2),
+            profileB.copy(id = 11, lastAppliedAt = null, sortOrder = 1),
+        )
+        val pickedFallback = WifiAutomationCoordinator.selectBestMatchedProfile(
+            profiles = neverApplied,
+            currentSsid = "Home",
+            interfaces = interfaces,
+            preferredInterfaceName = "wlan0",
+        )
+        assertEquals(11L, pickedFallback?.id)
+
+        // When no profile matches the active interface, falls back to SSID matches rather than returning null.
+        val onlyEth = listOf(profileC.copy(lastAppliedAt = 1_000L))
+        val pickedSecondary = WifiAutomationCoordinator.selectBestMatchedProfile(
+            profiles = onlyEth,
+            currentSsid = "Home",
+            interfaces = interfaces,
+            preferredInterfaceName = "wlan0",
+        )
+        assertEquals(3L, pickedSecondary?.id)
+    }
 }
 
 

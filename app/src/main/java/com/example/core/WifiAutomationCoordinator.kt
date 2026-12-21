@@ -155,6 +155,48 @@ object WifiAutomationCoordinator {
         }
     }
 
+    fun matchesInterface(profile: GatewayProfile, targetInterfaceName: String): Boolean {
+        if (GatewayCommandBuilder.isAutoInterface(profile.interfaceName)) return true
+        return IpValidator.parseInterfaceList(profile.interfaceName).contains(targetInterfaceName)
+    }
+
+    /**
+     * Picks the best auto-apply candidate for [currentSsid]:
+     * 1. Filters to profiles matching [currentSsid].
+     * 2. Prefers profiles whose interface binding covers the active interface (explicit or `auto`).
+     * 3. Orders by `lastAppliedAt DESC` (preserved across DHCP restores and switching other Wi-Fi),
+     *    then `isLastApplied DESC`, `sortOrder ASC`, and `updatedAt DESC`.
+     */
+    fun selectBestMatchedProfile(
+        profiles: List<GatewayProfile>,
+        currentSsid: String,
+        interfaces: List<InterfaceSnapshot>,
+        preferredInterfaceName: String,
+    ): GatewayProfile? {
+        val ssidMatches = profiles.filter {
+            it.wifiSsidMatchEnabled && IpValidator.matchesWifiSsid(it, currentSsid)
+        }
+        if (ssidMatches.isEmpty()) return null
+
+        val activeIface = interfaces.firstOrNull { it.isDefaultActive }?.interfaceName
+            ?: interfaces.firstOrNull { it.interfaceName == preferredInterfaceName }?.interfaceName
+            ?: preferredInterfaceName
+
+        val ifaceMatches = if (activeIface.isNotBlank()) {
+            ssidMatches.filter { matchesInterface(it, activeIface) }
+        } else {
+            emptyList()
+        }
+        val candidates = ifaceMatches.ifEmpty { ssidMatches }
+
+        return candidates.sortedWith(
+            compareByDescending<GatewayProfile> { it.lastAppliedAt ?: Long.MIN_VALUE }
+                .thenByDescending { it.isLastApplied }
+                .thenBy { it.sortOrder }
+                .thenByDescending { it.updatedAt },
+        ).firstOrNull()
+    }
+
     suspend fun evaluate(
         currentSsid: String?,
         interfaces: List<InterfaceSnapshot>,
@@ -188,9 +230,12 @@ object WifiAutomationCoordinator {
             val lastApplied = profiles.firstOrNull { it.isLastApplied }
 
             if (currentSsid != null) {
-                val matchedProfile = profiles.firstOrNull {
-                    it.wifiSsidMatchEnabled && IpValidator.matchesWifiSsid(it, currentSsid)
-                }
+                val matchedProfile = selectBestMatchedProfile(
+                    profiles = profiles,
+                    currentSsid = currentSsid,
+                    interfaces = interfaces,
+                    preferredInterfaceName = preferredInterfaceName,
+                )
                 if (matchedProfile != null) {
                     if (suppressedAutoApplySsid == currentSsid) {
                         return WifiEvaluateOutcome.IDLE

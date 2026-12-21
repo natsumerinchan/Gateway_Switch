@@ -215,12 +215,13 @@ class WifiMonitorService : Service() {
                 hasCachedState = true
                 updateNotificationFromCache()
 
+                val preferredIface = list.firstOrNull { it.isDefaultActive }?.interfaceName
+                    ?: wifiIface
+                    ?: "wlan0"
                 val outcome = WifiAutomationCoordinator.evaluate(
                     currentSsid = ssid,
                     interfaces = list,
-                    preferredInterfaceName = list.firstOrNull { it.isDefaultActive }?.interfaceName
-                        ?: wifiIface
-                        ?: "wlan0",
+                    preferredInterfaceName = preferredIface,
                     profiles = profiles,
                     rootShell = rootShell,
                     repository = repository,
@@ -228,9 +229,14 @@ class WifiMonitorService : Service() {
                 )
                 when (outcome) {
                     WifiEvaluateOutcome.APPLIED -> {
-                        val matchedName = profiles.firstOrNull {
-                            it.wifiSsidMatchEnabled && IpValidator.matchesWifiSsid(it, ssid)
-                        }?.name
+                        val matchedName = ssid?.let { current ->
+                            WifiAutomationCoordinator.selectBestMatchedProfile(
+                                profiles = profiles,
+                                currentSsid = current,
+                                interfaces = list,
+                                preferredInterfaceName = preferredIface,
+                            )?.name
+                        }
                         delay(400L)
                         val refreshed = inspector.inspectAllInterfaces(useRootEnrichment = true)
                         val refreshedWifi = refreshed.firstOrNull {
