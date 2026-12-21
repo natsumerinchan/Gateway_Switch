@@ -181,6 +181,10 @@ object WifiAutomationCoordinator {
                 lastAutoApplyAttemptAtMs = 0L
             }
 
+            if (!preferences.autoConfigEnabled) {
+                return WifiEvaluateOutcome.IDLE
+            }
+
             val lastApplied = profiles.firstOrNull { it.isLastApplied }
 
             if (currentSsid != null) {

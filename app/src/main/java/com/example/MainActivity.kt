@@ -336,6 +336,8 @@ private fun GatewaySwitchApp(
 
                             AppTab.SETTINGS -> SettingsScreen(
                                 state = state,
+                                onToggleAutoConfig = viewModel::setAutoConfigEnabled,
+                                onUpdateNotificationDisplayConfig = viewModel::updateNotificationDisplayConfig,
                                 onToggleBackgroundMonitor = { enabled ->
                                     if (enabled &&
                                         BackgroundMonitorHelper.isNotificationPermissionRequired() &&

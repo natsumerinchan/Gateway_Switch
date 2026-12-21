@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.core.NotificationDisplayConfig
 
 class AppPreferences(context: Context) {
 
@@ -27,15 +28,50 @@ class AppPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_BG_WIFI_MONITOR_ENABLED, value).apply()
         }
 
+    var autoConfigEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CONFIG_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_CONFIG_ENABLED, value).apply()
+        }
+
+    var notificationDisplayConfig: NotificationDisplayConfig
+        get() = NotificationDisplayConfig(
+            showWifiSsid = prefs.getBoolean(KEY_NOTIFY_SHOW_SSID, true),
+            showInterfaceAndIp = prefs.getBoolean(KEY_NOTIFY_SHOW_IFACE_IP, true),
+            showIpv4Gateway = prefs.getBoolean(KEY_NOTIFY_SHOW_V4_GW, true),
+            showIpv4Dns = prefs.getBoolean(KEY_NOTIFY_SHOW_V4_DNS, true),
+            showIpv6Info = prefs.getBoolean(KEY_NOTIFY_SHOW_V6_INFO, false),
+            showAutoConfigAndProfile = prefs.getBoolean(KEY_NOTIFY_SHOW_AUTO_PROFILE, true),
+            showUpdatedTime = prefs.getBoolean(KEY_NOTIFY_SHOW_UPDATED_TIME, false),
+        )
+        set(value) {
+            prefs.edit()
+                .putBoolean(KEY_NOTIFY_SHOW_SSID, value.showWifiSsid)
+                .putBoolean(KEY_NOTIFY_SHOW_IFACE_IP, value.showInterfaceAndIp)
+                .putBoolean(KEY_NOTIFY_SHOW_V4_GW, value.showIpv4Gateway)
+                .putBoolean(KEY_NOTIFY_SHOW_V4_DNS, value.showIpv4Dns)
+                .putBoolean(KEY_NOTIFY_SHOW_V6_INFO, value.showIpv6Info)
+                .putBoolean(KEY_NOTIFY_SHOW_AUTO_PROFILE, value.showAutoConfigAndProfile)
+                .putBoolean(KEY_NOTIFY_SHOW_UPDATED_TIME, value.showUpdatedTime)
+                .apply()
+        }
+
     companion object {
         private const val PREFS_NAME = "gateway_switch_prefs"
         private const val KEY_AUTO_APPLY_ON_BOOT = "auto_apply_on_boot"
         private const val KEY_BOOT_DELAY_SECONDS = "boot_delay_seconds"
         private const val KEY_BG_WIFI_MONITOR_ENABLED = "bg_wifi_monitor_enabled"
+        private const val KEY_AUTO_CONFIG_ENABLED = "auto_config_enabled"
+        private const val KEY_NOTIFY_SHOW_SSID = "notify_show_ssid"
+        private const val KEY_NOTIFY_SHOW_IFACE_IP = "notify_show_iface_ip"
+        private const val KEY_NOTIFY_SHOW_V4_GW = "notify_show_v4_gw"
+        private const val KEY_NOTIFY_SHOW_V4_DNS = "notify_show_v4_dns"
+        private const val KEY_NOTIFY_SHOW_V6_INFO = "notify_show_v6_info"
+        private const val KEY_NOTIFY_SHOW_AUTO_PROFILE = "notify_show_auto_profile"
+        private const val KEY_NOTIFY_SHOW_UPDATED_TIME = "notify_show_updated_time"
         const val DEFAULT_DELAY_SECONDS = 15
         const val MIN_DELAY_SECONDS = 5
         const val MAX_DELAY_SECONDS = 120
         val DELAY_OPTIONS = listOf(5, 15, 30, 60)
     }
 }
-

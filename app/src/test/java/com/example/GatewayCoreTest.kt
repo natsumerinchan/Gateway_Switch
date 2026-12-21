@@ -6,7 +6,9 @@ import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.Ipv6AddressScope
+import com.example.core.MonitorNotificationFormatter
 import com.example.core.NetworkInspector
+import com.example.core.NotificationDisplayConfig
 import com.example.core.TracerouteIpMode
 import com.example.core.WifiAutomationCoordinator
 import org.junit.Assert.assertEquals
@@ -621,6 +623,107 @@ class GatewayCoreTest {
             activeDnsOverrideNote = "",
         )
         assertFalse(WifiAutomationCoordinator.isProfileActiveOnSnapshot(profile, partialSnap))
+    }
+
+    @Test
+    fun monitorNotificationFormatterFormatsAllModes() {
+        val snap = InterfaceSnapshot(
+            interfaceName = "wlan0",
+            isUp = true,
+            ipv4Address = "192.168.1.120",
+            ipv4Prefix = 24,
+            ipv4Gateway = "192.168.1.2",
+            ipv4DnsServers = listOf("192.168.1.2", "223.5.5.5"),
+            ipv6Gateway = "fe80::2",
+            ipv6DnsServers = listOf("2400:3200::1"),
+        )
+        val full = MonitorNotificationFormatter.format(
+            config = NotificationDisplayConfig(
+                showWifiSsid = true,
+                showInterfaceAndIp = true,
+                showIpv4Gateway = true,
+                showIpv4Dns = true,
+                showIpv6Info = true,
+                showAutoConfigAndProfile = true,
+                showUpdatedTime = true,
+            ),
+            hasRoot = true,
+            autoConfigEnabled = true,
+            currentWifiSsid = "Home_5G",
+            snapshot = snap,
+            activeProfileName = "旁路由 OpenWrt",
+            updatedAtMillis = 1_700_000_000_000L,
+        )
+        assertTrue(full.summaryText.contains("旁路由 OpenWrt"))
+        assertTrue(full.summaryText.contains("Home_5G"))
+        assertTrue(full.expandedText.contains("当前方案：旁路由 OpenWrt"))
+        assertTrue(full.expandedText.contains("Wi-Fi：Home_5G"))
+        assertTrue(full.expandedText.contains("网卡：wlan0 · 192.168.1.120/24"))
+        assertTrue(full.expandedText.contains("IPv4 网关：192.168.1.2"))
+        assertTrue(full.expandedText.contains("IPv4 DNS：192.168.1.2, 223.5.5.5"))
+        assertTrue(full.expandedText.contains("IPv6 网关：fe80::2"))
+        assertTrue(full.expandedText.contains("IPv6 DNS：2400:3200::1"))
+        assertTrue(full.expandedText.contains("更新于："))
+
+        val paused = MonitorNotificationFormatter.format(
+            config = NotificationDisplayConfig(
+                showWifiSsid = true,
+                showInterfaceAndIp = false,
+                showIpv4Gateway = false,
+                showIpv4Dns = false,
+                showIpv6Info = false,
+                showAutoConfigAndProfile = true,
+                showUpdatedTime = false,
+            ),
+            hasRoot = true,
+            autoConfigEnabled = false,
+            currentWifiSsid = "Office",
+            snapshot = snap,
+            activeProfileName = "旁路由 OpenWrt",
+            updatedAtMillis = null,
+        )
+        assertTrue(paused.expandedText.contains("自动配置：已暂停"))
+        assertFalse(paused.expandedText.contains("旁路由 OpenWrt"))
+
+        val noRoot = MonitorNotificationFormatter.format(
+            config = NotificationDisplayConfig(
+                showWifiSsid = false,
+                showInterfaceAndIp = false,
+                showIpv4Gateway = false,
+                showIpv4Dns = false,
+                showIpv6Info = false,
+                showAutoConfigAndProfile = false,
+                showUpdatedTime = false,
+            ),
+            hasRoot = false,
+            autoConfigEnabled = true,
+            currentWifiSsid = null,
+            snapshot = null,
+            activeProfileName = null,
+            updatedAtMillis = null,
+        )
+        assertTrue(noRoot.summaryText.contains("未获 Root"))
+        assertTrue(noRoot.expandedText.contains("未获取 Root 权限"))
+
+        val emptyFallback = MonitorNotificationFormatter.format(
+            config = NotificationDisplayConfig(
+                showWifiSsid = false,
+                showInterfaceAndIp = false,
+                showIpv4Gateway = false,
+                showIpv4Dns = false,
+                showIpv6Info = false,
+                showAutoConfigAndProfile = false,
+                showUpdatedTime = false,
+            ),
+            hasRoot = true,
+            autoConfigEnabled = false,
+            currentWifiSsid = null,
+            snapshot = null,
+            activeProfileName = null,
+            updatedAtMillis = null,
+        )
+        assertEquals("自动配置已暂停", emptyFallback.summaryText)
+        assertEquals("自动配置已暂停", emptyFallback.expandedText)
     }
 }
 

@@ -17,6 +17,7 @@ import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.NetworkInspector
+import com.example.core.NotificationDisplayConfig
 import com.example.core.PingResult
 import com.example.core.PublicIpState
 import com.example.core.RootShell
@@ -90,6 +91,8 @@ data class MainUiState(
     val isIgnoringBatteryOptimizations: Boolean = false,
     val hasNotificationPermission: Boolean = true,
     val oemLabel: String = "",
+    val autoConfigEnabled: Boolean = true,
+    val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
 ) {
     val activeSnapshot: InterfaceSnapshot
         get() = interfaces.firstOrNull { it.interfaceName == selectedInterfaceName }
@@ -152,6 +155,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isIgnoringBatteryOptimizations: Boolean = false,
         val hasNotificationPermission: Boolean = true,
         val oemLabel: String = BackgroundMonitorHelper.detectOemLabel(),
+        val autoConfigEnabled: Boolean = true,
+        val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
     )
 
     private val ephemeral = MutableStateFlow(
@@ -163,6 +168,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isIgnoringBatteryOptimizations = BackgroundMonitorHelper.isIgnoringBatteryOptimizations(application),
             hasNotificationPermission = BackgroundMonitorHelper.hasNotificationPermission(application),
             oemLabel = BackgroundMonitorHelper.detectOemLabel(),
+            autoConfigEnabled = preferences.autoConfigEnabled,
+            notificationDisplayConfig = preferences.notificationDisplayConfig,
         ),
     )
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -209,6 +216,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isIgnoringBatteryOptimizations = e.isIgnoringBatteryOptimizations,
             hasNotificationPermission = e.hasNotificationPermission,
             oemLabel = e.oemLabel,
+            autoConfigEnabled = e.autoConfigEnabled,
+            notificationDisplayConfig = e.notificationDisplayConfig,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -358,8 +367,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isIgnoringBatteryOptimizations = BackgroundMonitorHelper.isIgnoringBatteryOptimizations(app),
                 hasNotificationPermission = BackgroundMonitorHelper.hasNotificationPermission(app),
                 oemLabel = BackgroundMonitorHelper.detectOemLabel(),
+                autoConfigEnabled = preferences.autoConfigEnabled,
+                notificationDisplayConfig = preferences.notificationDisplayConfig,
             )
         }
+    }
+
+    fun setAutoConfigEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        preferences.autoConfigEnabled = enabled
+        ephemeral.update { it.copy(autoConfigEnabled = enabled) }
+        if (enabled) {
+            WifiMonitorService.requestReevaluate(app)
+            if (ephemeral.value.rootStatus == RootStatus.GRANTED) {
+                refreshNetwork(useRoot = true, fetchPublicIp = false, allowWifiAutomation = true)
+            }
+            _toastMessage.tryEmit("已开启自动配置")
+        } else {
+            WifiMonitorService.refreshNotification(app)
+            _toastMessage.tryEmit("已暂停自动配置（仅保留监测与手动切换）")
+        }
+    }
+
+    fun updateNotificationDisplayConfig(config: NotificationDisplayConfig) {
+        val app = getApplication<Application>()
+        preferences.notificationDisplayConfig = config
+        ephemeral.update { it.copy(notificationDisplayConfig = config) }
+        WifiMonitorService.refreshNotification(app)
     }
 
     fun setBackgroundWifiMonitorEnabled(enabled: Boolean) {

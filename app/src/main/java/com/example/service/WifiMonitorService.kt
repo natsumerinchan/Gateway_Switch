@@ -19,6 +19,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.FormattedMonitorNotification
+import com.example.core.InterfaceSnapshot
+import com.example.core.IpValidator
+import com.example.core.MonitorNotificationFormatter
 import com.example.core.NetworkInspector
 import com.example.core.RootShell
 import com.example.core.WifiAutomationCoordinator
@@ -55,6 +59,13 @@ class WifiMonitorService : Service() {
     private var lanCallback: ConnectivityManager.NetworkCallback? = null
     private var debounceJob: Job? = null
 
+    @Volatile private var hasCachedState: Boolean = false
+    @Volatile private var lastHasRoot: Boolean = true
+    @Volatile private var lastSsid: String? = null
+    @Volatile private var lastSnapshot: InterfaceSnapshot? = null
+    @Volatile private var lastActiveProfileName: String? = null
+    @Volatile private var lastUpdatedAtMs: Long? = null
+
     override fun onCreate() {
         super.onCreate()
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -72,15 +83,38 @@ class WifiMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            preferences.backgroundWifiMonitorEnabled = false
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                preferences.backgroundWifiMonitorEnabled = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_REFRESH -> {
+                if (hasCachedState) {
+                    updateNotificationFromCache()
+                }
+                return START_STICKY
+            }
+            ACTION_REEVALUATE -> {
+                if (hasCachedState) {
+                    updateNotificationFromCache()
+                }
+                scheduleEvaluate(initialDelayMs = 150L)
+                return START_STICKY
+            }
+            ACTION_START -> {
+                if (!preferences.backgroundWifiMonitorEnabled) {
+                    preferences.backgroundWifiMonitorEnabled = true
+                }
+            }
         }
-        if (intent?.action == ACTION_START && !preferences.backgroundWifiMonitorEnabled) {
-            preferences.backgroundWifiMonitorEnabled = true
+        val initial = if (hasCachedState) {
+            formatFromCache()
+        } else {
+            val text = getString(R.string.service_notification_running)
+            FormattedMonitorNotification(text, text)
         }
-        startForegroundCompat(buildNotification(getString(R.string.service_notification_running)))
+        startForegroundCompat(buildNotification(initial))
         scheduleEvaluate(initialDelayMs = 300L)
         return START_STICKY
     }
@@ -155,7 +189,10 @@ class WifiMonitorService : Service() {
             while (true) {
                 val hasRoot = rootShell.checkRootAccess()
                 if (!hasRoot) {
-                    updateNotification(getString(R.string.service_notification_no_root))
+                    lastHasRoot = false
+                    lastUpdatedAtMs = System.currentTimeMillis()
+                    hasCachedState = true
+                    updateNotificationFromCache()
                     if (rootRetries < MAX_ROOT_RETRIES) {
                         rootRetries++
                         delay(4_000L)
@@ -167,12 +204,17 @@ class WifiMonitorService : Service() {
                 val wifiIface = list.firstOrNull { NetworkInspector.isLikelyWifiInterface(it.interfaceName) }?.interfaceName
                 val ssid = inspector.detectCurrentWifiSsid(useRoot = true, wifiInterfaceName = wifiIface)
                 val profiles = repository.profiles.first()
-                val statusText = if (ssid != null) {
-                    getString(R.string.service_notification_wifi_connected, ssid)
-                } else {
-                    getString(R.string.service_notification_wifi_disconnected)
-                }
-                updateNotification(statusText)
+                val activeSnap = selectPrimarySnapshot(list, wifiIface)
+                val appliedProfileName = profiles.firstOrNull { it.isLastApplied }?.name
+
+                lastHasRoot = true
+                lastSsid = ssid
+                lastSnapshot = activeSnap
+                lastActiveProfileName = appliedProfileName
+                lastUpdatedAtMs = System.currentTimeMillis()
+                hasCachedState = true
+                updateNotificationFromCache()
+
                 val outcome = WifiAutomationCoordinator.evaluate(
                     currentSsid = ssid,
                     interfaces = list,
@@ -185,6 +227,31 @@ class WifiMonitorService : Service() {
                     preferences = preferences,
                 )
                 when (outcome) {
+                    WifiEvaluateOutcome.APPLIED -> {
+                        val matchedName = profiles.firstOrNull {
+                            it.wifiSsidMatchEnabled && IpValidator.matchesWifiSsid(it, ssid)
+                        }?.name
+                        delay(400L)
+                        val refreshed = inspector.inspectAllInterfaces(useRootEnrichment = true)
+                        val refreshedWifi = refreshed.firstOrNull {
+                            NetworkInspector.isLikelyWifiInterface(it.interfaceName)
+                        }?.interfaceName
+                        lastSnapshot = selectPrimarySnapshot(refreshed, refreshedWifi)
+                        lastActiveProfileName = matchedName ?: lastActiveProfileName
+                        lastUpdatedAtMs = System.currentTimeMillis()
+                        updateNotificationFromCache()
+                    }
+                    WifiEvaluateOutcome.RESTORED_DHCP -> {
+                        delay(600L)
+                        val refreshed = inspector.inspectAllInterfaces(useRootEnrichment = true)
+                        val refreshedWifi = refreshed.firstOrNull {
+                            NetworkInspector.isLikelyWifiInterface(it.interfaceName)
+                        }?.interfaceName
+                        lastSnapshot = selectPrimarySnapshot(refreshed, refreshedWifi)
+                        lastActiveProfileName = null
+                        lastUpdatedAtMs = System.currentTimeMillis()
+                        updateNotificationFromCache()
+                    }
                     WifiEvaluateOutcome.PENDING_NETWORK -> {
                         if (networkRetries < MAX_NETWORK_RETRIES) {
                             networkRetries++
@@ -213,6 +280,30 @@ class WifiMonitorService : Service() {
         }
     }
 
+    private fun selectPrimarySnapshot(
+        list: List<InterfaceSnapshot>,
+        wifiIface: String?,
+    ): InterfaceSnapshot? =
+        list.firstOrNull { it.isDefaultActive }
+            ?: wifiIface?.let { name -> list.firstOrNull { it.interfaceName == name } }
+            ?: list.firstOrNull()
+
+    private fun formatFromCache(): FormattedMonitorNotification =
+        MonitorNotificationFormatter.format(
+            config = preferences.notificationDisplayConfig,
+            hasRoot = lastHasRoot,
+            autoConfigEnabled = preferences.autoConfigEnabled,
+            currentWifiSsid = lastSsid,
+            snapshot = lastSnapshot,
+            activeProfileName = lastActiveProfileName,
+            updatedAtMillis = lastUpdatedAtMs,
+        )
+
+    private fun updateNotificationFromCache() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification(formatFromCache()))
+    }
+
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -228,12 +319,10 @@ class WifiMonitorService : Service() {
         }
     }
 
-    private fun updateNotification(contentText: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(contentText))
-    }
+    private fun buildNotification(contentText: String): Notification =
+        buildNotification(FormattedMonitorNotification(contentText, contentText))
 
-    private fun buildNotification(contentText: String): Notification {
+    private fun buildNotification(formatted: FormattedMonitorNotification): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -246,21 +335,27 @@ class WifiMonitorService : Service() {
             Intent(this, WifiMonitorService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_gateway_notify)
             .setContentTitle(getString(R.string.service_notification_title))
-            .setContentText(contentText)
+            .setContentText(formatted.summaryText)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(0, getString(R.string.service_action_stop), stopIntent)
-            .build()
+
+        if (formatted.expandedText.contains('\n') || formatted.expandedText != formatted.summaryText) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(formatted.expandedText))
+        }
+        return builder.build()
     }
 
     companion object {
         const val ACTION_START = "com.example.action.START_WIFI_MONITOR"
         const val ACTION_STOP = "com.example.action.STOP_WIFI_MONITOR"
+        const val ACTION_REFRESH = "com.example.action.REFRESH_WIFI_MONITOR_NOTIFICATION"
+        const val ACTION_REEVALUATE = "com.example.action.REEVALUATE_WIFI_MONITOR"
         private const val CHANNEL_ID = "wifi_monitor_channel"
         private const val NOTIFICATION_ID = 2001
         private const val MAX_ROOT_RETRIES = 6
@@ -279,6 +374,22 @@ class WifiMonitorService : Service() {
         fun stop(context: Context) {
             runCatching {
                 context.stopService(Intent(context, WifiMonitorService::class.java))
+            }
+        }
+
+        fun refreshNotification(context: Context) {
+            if (!isRunning.value) return
+            runCatching {
+                val intent = Intent(context, WifiMonitorService::class.java).apply { action = ACTION_REFRESH }
+                context.startService(intent)
+            }
+        }
+
+        fun requestReevaluate(context: Context) {
+            if (!isRunning.value) return
+            runCatching {
+                val intent = Intent(context, WifiMonitorService::class.java).apply { action = ACTION_REEVALUATE }
+                context.startService(intent)
             }
         }
     }

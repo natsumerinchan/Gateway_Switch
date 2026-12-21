@@ -18,8 +18,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.RestartAlt
@@ -31,6 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,13 +41,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.MonitorNotificationFormatter
+import com.example.core.NotificationDisplayConfig
+import com.example.core.RootStatus
 import com.example.data.AppPreferences
 import com.example.ui.MainUiState
 import com.example.ui.theme.StatusSuccess
@@ -52,6 +61,8 @@ import com.example.ui.theme.StatusSuccess
 @Composable
 fun SettingsScreen(
     state: MainUiState,
+    onToggleAutoConfig: (Boolean) -> Unit,
+    onUpdateNotificationDisplayConfig: (NotificationDisplayConfig) -> Unit,
     onToggleBackgroundMonitor: (Boolean) -> Unit,
     onRequestBatteryOptimization: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -63,6 +74,30 @@ fun SettingsScreen(
     onViewBootLog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val notifyConfig = state.notificationDisplayConfig
+    val previewSnapshot = remember(state.interfaces, state.selectedInterfaceName) {
+        state.activeSnapshot.takeIf { state.interfaces.isNotEmpty() }
+    }
+    val notificationPreview = remember(
+        notifyConfig,
+        state.rootStatus,
+        state.autoConfigEnabled,
+        state.currentWifiSsid,
+        previewSnapshot,
+        state.lastAppliedProfile,
+        state.lastNetworkUpdatedAt,
+    ) {
+        MonitorNotificationFormatter.format(
+            config = notifyConfig,
+            hasRoot = state.rootStatus != RootStatus.DENIED_OR_MISSING,
+            autoConfigEnabled = state.autoConfigEnabled,
+            currentWifiSsid = state.currentWifiSsid,
+            snapshot = previewSnapshot,
+            activeProfileName = state.lastAppliedProfile?.name,
+            updatedAtMillis = state.lastNetworkUpdatedAt,
+        )
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
@@ -74,6 +109,193 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
             )
+        }
+
+        // Global auto-config master toggle
+        item {
+            SettingsCard(
+                icon = Icons.Filled.AutoAwesome,
+                title = stringResource(R.string.settings_auto_config_card_title),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_auto_config_switch_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            StatusPill(
+                                label = stringResource(
+                                    if (state.autoConfigEnabled) R.string.settings_auto_config_on
+                                    else R.string.settings_auto_config_off,
+                                ),
+                                isActive = state.autoConfigEnabled,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.settings_auto_config_switch_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.autoConfigEnabled,
+                        onCheckedChange = onToggleAutoConfig,
+                        modifier = Modifier.testTag("settings_auto_config_switch"),
+                    )
+                }
+            }
+        }
+
+        // Customizable notification content card with live preview
+        item {
+            SettingsCard(
+                icon = Icons.Filled.Notifications,
+                title = stringResource(R.string.settings_notify_card_title),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_notify_card_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_notify_preview_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.service_notification_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = notificationPreview.summaryText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("settings_notify_preview_summary"),
+                        )
+                        if (notificationPreview.expandedText.contains('\n')) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            )
+                            SelectionContainer {
+                                Text(
+                                    text = notificationPreview.expandedText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("settings_notify_preview_expanded"),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_auto_profile_title),
+                        description = stringResource(R.string.settings_notify_show_auto_profile_desc),
+                        checked = notifyConfig.showAutoConfigAndProfile,
+                        testTag = "settings_notify_toggle_auto_profile",
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showAutoConfigAndProfile = it))
+                        },
+                    )
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_ssid_title),
+                        description = stringResource(R.string.settings_notify_show_ssid_desc),
+                        checked = notifyConfig.showWifiSsid,
+                        testTag = "settings_notify_toggle_ssid",
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showWifiSsid = it))
+                        },
+                    )
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_iface_ip_title),
+                        description = stringResource(R.string.settings_notify_show_iface_ip_desc),
+                        checked = notifyConfig.showInterfaceAndIp,
+                        testTag = "settings_notify_toggle_iface_ip",
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showInterfaceAndIp = it))
+                        },
+                    )
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_v4_gw_title),
+                        description = stringResource(R.string.settings_notify_show_v4_gw_desc),
+                        checked = notifyConfig.showIpv4Gateway,
+                        testTag = "settings_notify_toggle_v4_gw",
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showIpv4Gateway = it))
+                        },
+                    )
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_v4_dns_title),
+                        description = stringResource(R.string.settings_notify_show_v4_dns_desc),
+                        checked = notifyConfig.showIpv4Dns,
+                        testTag = "settings_notify_toggle_v4_dns",
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showIpv4Dns = it))
+                        },
+                    )
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_v6_info_title),
+                        description = stringResource(R.string.settings_notify_show_v6_info_desc),
+                        checked = notifyConfig.showIpv6Info,
+                        testTag = "settings_notify_toggle_v6_info",
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showIpv6Info = it))
+                        },
+                    )
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_updated_time_title),
+                        description = stringResource(R.string.settings_notify_show_updated_time_desc),
+                        checked = notifyConfig.showUpdatedTime,
+                        testTag = "settings_notify_toggle_updated_time",
+                        showDivider = false,
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showUpdatedTime = it))
+                        },
+                    )
+                }
+            }
         }
 
         // Background keep-alive & auto-start guidance card
@@ -399,6 +621,52 @@ private fun StatusPill(
             color = color,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
+    }
+}
+
+@Composable
+private fun NotificationToggleRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    testTag: String,
+    showDivider: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.testTag(testTag),
+            )
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+        }
     }
 }
 
