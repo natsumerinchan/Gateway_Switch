@@ -541,6 +541,10 @@ class GatewayCoreTest {
         )
         assertNull(NetworkInspector.cleanWifiSsid("<unknown ssid>"))
         assertNull(NetworkInspector.cleanWifiSsid("0x"))
+        assertTrue(NetworkInspector.isWifiExplicitlyDisabledOrTurningOff("Wifi is disabled"))
+        assertTrue(NetworkInspector.isWifiExplicitlyDisabledOrTurningOff("Wifi is turning off"))
+        assertFalse(NetworkInspector.isWifiExplicitlyDisabledOrTurningOff("Wifi is not connected"))
+        assertFalse(NetworkInspector.isWifiExplicitlyDisabledOrTurningOff("Wifi is turning on"))
 
         // Profile SSID list & validation
         assertEquals(listOf("Home", "Home_5G"), IpValidator.parseSsidList("\"Home\", Home_5G，\"Home\""))

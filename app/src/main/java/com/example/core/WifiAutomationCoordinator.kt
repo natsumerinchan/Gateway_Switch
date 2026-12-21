@@ -251,7 +251,14 @@ object WifiAutomationCoordinator {
 
                     // Verify actual live kernel state instead of trusting stale DB `isLastApplied` across reboots.
                     if (isProfileActiveOnSnapshot(matchedProfile, targetSnap)) {
+                        if (!matchedProfile.isLastApplied) {
+                            repository.markApplied(matchedProfile.id)
+                            _events.tryEmit(WifiAutomationEvent.Applied(matchedProfile.id, targetIface, currentSsid))
+                        }
                         lastAutoAppliedSsid = currentSsid
+                        lastAutoApplyAttemptSsid = null
+                        lastAutoApplyAttemptProfileId = null
+                        lastAutoApplyAttemptAtMs = 0L
                         return WifiEvaluateOutcome.ALREADY_ACTIVE
                     }
 
@@ -358,6 +365,10 @@ object WifiAutomationCoordinator {
         return if (result.isSuccess) {
             repository.markApplied(profile.id)
             lastAutoAppliedSsid = matchedSsid
+            lastAutoApplyAttemptSsid = null
+            lastAutoApplyAttemptProfileId = null
+            lastAutoApplyAttemptAtMs = 0L
+            lastAutoRestoredAtMs = 0L
             _events.tryEmit(WifiAutomationEvent.Applied(profile.id, targetIface, matchedSsid))
             _events.tryEmit(WifiAutomationEvent.Toast("匹配 Wi-Fi「$matchedSsid」已自动切换至：${profile.name}"))
             WifiEvaluateOutcome.APPLIED

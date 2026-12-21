@@ -78,8 +78,36 @@ class WifiMonitorService : Service() {
         ensureNotificationChannel()
         startForegroundCompat(buildNotification(getString(R.string.service_notification_starting)))
         registerCallbacks()
+        observeAutomationEvents()
         _isRunning.value = true
         scheduleEvaluate(initialDelayMs = 300L)
+    }
+
+    private fun observeAutomationEvents() {
+        serviceScope.launch {
+            WifiAutomationCoordinator.events.collect { event ->
+                when (event) {
+                    is com.example.core.WifiAutomationEvent.Applied -> {
+                        val profiles = repository.profiles.first()
+                        val matchedName = profiles.firstOrNull { it.id == event.profileId }?.name
+                        if (event.ssid != null) lastSsid = event.ssid
+                        if (matchedName != null) lastActiveProfileName = matchedName
+                        lastHasRoot = true
+                        lastUpdatedAtMs = System.currentTimeMillis()
+                        hasCachedState = true
+                        updateNotificationFromCache()
+                    }
+                    is com.example.core.WifiAutomationEvent.AutoRestoredDhcp -> {
+                        lastActiveProfileName = null
+                        lastUpdatedAtMs = System.currentTimeMillis()
+                        if (hasCachedState) {
+                            updateNotificationFromCache()
+                        }
+                    }
+                    is com.example.core.WifiAutomationEvent.Toast -> Unit
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -247,6 +275,19 @@ class WifiMonitorService : Service() {
                         lastUpdatedAtMs = System.currentTimeMillis()
                         updateNotificationFromCache()
                     }
+                    WifiEvaluateOutcome.ALREADY_ACTIVE -> {
+                        val matchedName = ssid?.let { current ->
+                            WifiAutomationCoordinator.selectBestMatchedProfile(
+                                profiles = profiles,
+                                currentSsid = current,
+                                interfaces = list,
+                                preferredInterfaceName = preferredIface,
+                            )?.name
+                        }
+                        lastActiveProfileName = matchedName ?: lastActiveProfileName
+                        lastUpdatedAtMs = System.currentTimeMillis()
+                        updateNotificationFromCache()
+                    }
                     WifiEvaluateOutcome.RESTORED_DHCP -> {
                         delay(600L)
                         val refreshed = inspector.inspectAllInterfaces(useRootEnrichment = true)
@@ -273,13 +314,24 @@ class WifiMonitorService : Service() {
                         }
                     }
                     WifiEvaluateOutcome.SKIPPED_COOLDOWN -> {
-                        if (networkRetries < 2) {
+                        if (networkRetries < MAX_COOLDOWN_RETRIES) {
                             networkRetries++
                             delay(3_000L)
                             continue
                         }
                     }
-                    else -> Unit
+                    WifiEvaluateOutcome.IDLE -> {
+                        // Right after reconnecting Wi-Fi, the interface can already have an IPv4 address
+                        // before `cmd wifi status` finishes exposing the new SSID. Retry briefly.
+                        val wifiUpWithIp = wifiIface != null && list.any {
+                            it.interfaceName == wifiIface && it.isUp && it.ipv4Address.isNotBlank()
+                        }
+                        if (ssid == null && wifiUpWithIp && networkRetries < MAX_NETWORK_RETRIES) {
+                            networkRetries++
+                            delay(2_500L)
+                            continue
+                        }
+                    }
                 }
                 return@launch
             }
@@ -366,6 +418,7 @@ class WifiMonitorService : Service() {
         private const val NOTIFICATION_ID = 2001
         private const val MAX_ROOT_RETRIES = 6
         private const val MAX_NETWORK_RETRIES = 8
+        private const val MAX_COOLDOWN_RETRIES = 6
         private const val MAX_APPLY_RETRIES = 2
 
         private val _isRunning = MutableStateFlow(false)

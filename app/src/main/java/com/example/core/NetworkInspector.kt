@@ -369,19 +369,33 @@ class NetworkInspector(
         val nonRootSsid = detectWifiSsidFromFramework()
         if (!useRoot) return@withContext nonRootSsid
 
+        val safeIface = wifiInterfaceName?.trim()
+            ?.takeIf { IpValidator.isValidInterfaceName(it) && isLikelyWifiInterface(it) }
+            ?: "wlan0"
+
         // Root path works on Android 7–16 without requiring location permission
         val cmdRes = rootShell.execute("cmd wifi status 2>/dev/null", timeoutSeconds = 4)
         if (cmdRes.isSuccess && cmdRes.stdout.isNotBlank()) {
             val out = cmdRes.stdout
-            if (isWifiExplicitlyDisconnected(out)) {
+            parseWifiSsidFromOutput(out)?.let { return@withContext it }
+            if (isWifiExplicitlyDisabledOrTurningOff(out)) {
                 return@withContext null
             }
-            parseWifiSsidFromOutput(out)?.let { return@withContext it }
+            if (isWifiExplicitlyDisconnected(out)) {
+                // During rapid reconnects, `cmd wifi status` can briefly lag behind driver link state.
+                // Check live driver output (iw/wpa_cli) without touching potentially stale framework caches.
+                val liveRes = rootShell.execute(
+                    "iw dev '$safeIface' link 2>/dev/null; echo ''; " +
+                        "wpa_cli -i '$safeIface' status 2>/dev/null",
+                    timeoutSeconds = 4,
+                )
+                if (liveRes.isSuccess && liveRes.stdout.isNotBlank()) {
+                    parseWifiSsidFromOutput(liveRes.stdout)?.let { return@withContext it }
+                }
+                return@withContext null
+            }
         }
 
-        val safeIface = wifiInterfaceName?.trim()
-            ?.takeIf { IpValidator.isValidInterfaceName(it) && isLikelyWifiInterface(it) }
-            ?: "wlan0"
         val fallbackRes = rootShell.execute(
             "iw dev '$safeIface' link 2>/dev/null; echo ''; " +
                 "wpa_cli -i '$safeIface' status 2>/dev/null; echo ''; " +
@@ -540,6 +554,10 @@ class NetworkInspector(
             return cleaned
         }
 
+        private val WIFI_DISABLED_REGEX = Regex(
+            """Wifi is (?:disabled|turning off)""",
+            RegexOption.IGNORE_CASE,
+        )
         private val WIFI_DISCONNECTED_REGEX = Regex(
             """Wifi is (?:not connected|disabled|turning on|turning off)""",
             RegexOption.IGNORE_CASE,
@@ -549,6 +567,11 @@ class NetworkInspector(
         private val DUMPSYS_SSID_QUOTED_REGEX = Regex("""\bSSID:\s*"([^"]+)"""")
         private val DUMPSYS_SSID_UNQUOTED_REGEX = Regex("""\bSSID:\s*([^\r\n,]+)""")
         private val WPA_SSID_REGEX = Regex("""(?m)^ssid=(.+)$""")
+
+        internal fun isWifiExplicitlyDisabledOrTurningOff(output: String?): Boolean {
+            if (output.isNullOrBlank()) return false
+            return WIFI_DISABLED_REGEX.containsMatchIn(output)
+        }
 
         internal fun isWifiExplicitlyDisconnected(output: String?): Boolean {
             if (output.isNullOrBlank()) return false
