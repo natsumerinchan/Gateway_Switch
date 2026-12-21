@@ -161,6 +161,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val ephemeral = MutableStateFlow(
         EphemeralState(
+            isRefreshingNetwork = true,
             autoApplyOnBoot = preferences.autoApplyOnBoot,
             bootDelaySeconds = preferences.bootDelaySeconds,
             backgroundWifiMonitorEnabled = preferences.backgroundWifiMonitorEnabled,
@@ -268,10 +269,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             WifiMonitorService.start(application)
         }
         registerNetworkCallbacks()
-        viewModelScope.launch {
-            refreshNetwork(useRoot = false, fetchPublicIp = false, allowWifiAutomation = false)
-            checkRootAndRefresh()
-        }
+        checkRootAndRefresh()
     }
 
     override fun onCleared() {
@@ -343,6 +341,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         realtimeDebounceJob?.cancel()
         realtimeDebounceJob = viewModelScope.launch {
             delay(700L)
+            if (ephemeral.value.rootStatus == RootStatus.CHECKING) return@launch
             val shouldFetchPublicIp = pendingForcePublicIp
             pendingForcePublicIp = false
             refreshNetwork(fetchPublicIp = shouldFetchPublicIp)
@@ -355,6 +354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hasHandledInitialResume = true
             return
         }
+        if (ephemeral.value.rootStatus == RootStatus.CHECKING) return
         refreshNetwork(fetchPublicIp = true)
     }
 
@@ -617,13 +617,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkRootAndRefresh() {
         viewModelScope.launch {
-            ephemeral.update { it.copy(rootStatus = RootStatus.CHECKING) }
+            ephemeral.update {
+                it.copy(
+                    rootStatus = RootStatus.CHECKING,
+                    isRefreshingNetwork = true,
+                )
+            }
             val granted = rootShell.checkRootAccess()
             ephemeral.update {
                 it.copy(rootStatus = if (granted) RootStatus.GRANTED else RootStatus.DENIED_OR_MISSING)
             }
             if (granted) {
-                checkBootScriptStatus()
+                launch { checkBootScriptStatus() }
             } else {
                 ephemeral.update { it.copy(isBootScriptInstalled = false) }
             }

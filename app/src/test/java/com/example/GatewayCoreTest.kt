@@ -823,6 +823,35 @@ class GatewayCoreTest {
         )
         assertEquals(3L, pickedSecondary?.id)
     }
+
+    @Test
+    fun batchedKernelInspectScriptAndParserWorkSafely() {
+        val script = NetworkInspector.buildBatchedKernelInspectScript(listOf("wlan0", "eth0;id", "enx001122"))
+        assertTrue(script.contains("IP_BIN=/system/bin/ip"))
+        assertTrue(script.contains("ADDR4:wlan0"))
+        assertTrue(script.contains("ROUTE6:enx001122"))
+        assertFalse(script.contains("eth0;id"))
+
+        val sampleOutput = """
+            ===GWSW_SEC:DNSRESOLVER===
+            NetId: 101
+              DNS servers: 192.168.1.2
+            ===GWSW_SEC:NAT4===
+            -A GWSW_DNS -p udp --dport 53 -j DNAT --to-destination 192.168.1.2:53
+            ===GWSW_SEC:NAT6===
+            ===GWSW_SEC:ADDR4:wlan0===
+            inet 192.168.1.120/24 brd 192.168.1.255 scope global wlan0
+            ===GWSW_SEC:ROUTE4:wlan0===
+            default via 192.168.1.2 dev wlan0 table 1020
+        """.trimIndent()
+
+        val parsed = NetworkInspector.parseBatchedKernelOutput(sampleOutput)
+        assertTrue(parsed["DNSRESOLVER"].orEmpty().contains("NetId: 101"))
+        assertTrue(parsed["NAT4"].orEmpty().contains("--to-destination 192.168.1.2:53"))
+        assertEquals("", parsed["NAT6"])
+        assertTrue(parsed["ADDR4:wlan0"].orEmpty().contains("192.168.1.120/24"))
+        assertTrue(parsed["ROUTE4:wlan0"].orEmpty().contains("default via 192.168.1.2"))
+    }
 }
 
 

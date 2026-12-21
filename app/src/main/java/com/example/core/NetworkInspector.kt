@@ -161,23 +161,33 @@ class NetworkInspector(
                 // Ignore interface enumeration failures on restricted builds
             }
 
-            // 3. Optionally enrich runtime state directly from kernel (ip addr/route, dnsresolver, iptables NAT)
+            // 3. Optionally enrich runtime state directly from kernel in a SINGLE su call
+            //    (avoids spawning ~10+ sequential su processes on startup/refresh).
             if (useRootEnrichment) {
-                val resolverDump = rootShell.execute("dumpsys dnsresolver 2>/dev/null", timeoutSeconds = 5)
-                val natV4Dump = rootShell.execute("iptables -t nat -S GWSW_DNS 2>/dev/null || true", timeoutSeconds = 4)
-                val natV6Dump = rootShell.execute("ip6tables -t nat -S GWSW_DNS 2>/dev/null || true", timeoutSeconds = 4)
-                val natV4Target = parseDnatTarget(natV4Dump.stdout, isIpv6 = false)
-                val natV6Target = parseDnatTarget(natV6Dump.stdout, isIpv6 = true)
+                val validIfaces = results.keys.filter { IpValidator.isValidInterfaceName(it) }
+                val batchRes = rootShell.execute(
+                    buildBatchedKernelInspectScript(validIfaces),
+                    timeoutSeconds = 12,
+                )
+                if (batchRes.isSuccess && batchRes.stdout.isNotBlank()) {
+                    val sections = parseBatchedKernelOutput(batchRes.stdout)
+                    val resolverDump = sections["DNSRESOLVER"].orEmpty()
+                    val natV4Target = parseDnatTarget(sections["NAT4"].orEmpty(), isIpv6 = false)
+                    val natV6Target = parseDnatTarget(sections["NAT6"].orEmpty(), isIpv6 = true)
 
-                for ((name, snap) in results.toMap()) {
-                    if (!IpValidator.isValidInterfaceName(name)) continue
-                    val enriched = enrichFromRoot(
-                        snapshot = snap,
-                        dnsResolverDump = if (resolverDump.isSuccess) resolverDump.stdout else "",
-                        natV4Dns = natV4Target,
-                        natV6Dns = natV6Target,
-                    )
-                    results[name] = enriched
+                    for (name in validIfaces) {
+                        val snap = results[name] ?: continue
+                        results[name] = enrichFromSections(
+                            snapshot = snap,
+                            dnsResolverDump = resolverDump,
+                            natV4Dns = natV4Target,
+                            natV6Dns = natV6Target,
+                            addr4Output = sections["ADDR4:$name"].orEmpty(),
+                            addr6Output = sections["ADDR6:$name"].orEmpty(),
+                            route4Output = sections["ROUTE4:$name"].orEmpty(),
+                            route6Output = sections["ROUTE6:$name"].orEmpty(),
+                        )
+                    }
                 }
             }
 
@@ -196,13 +206,16 @@ class NetworkInspector(
             }
         }
 
-    private suspend fun enrichFromRoot(
+    private fun enrichFromSections(
         snapshot: InterfaceSnapshot,
         dnsResolverDump: String,
         natV4Dns: String?,
         natV6Dns: String?,
+        addr4Output: String,
+        addr6Output: String,
+        route4Output: String,
+        route6Output: String,
     ): InterfaceSnapshot {
-        val iface = snapshot.interfaceName
         var v4Addr = snapshot.ipv4Address
         var v4Prefix = snapshot.ipv4Prefix
         var v4Gw = snapshot.ipv4Gateway
@@ -213,9 +226,8 @@ class NetworkInspector(
         var v6Addrs = snapshot.ipv6Addresses
         val overrideNotes = mutableListOf<String>()
 
-        val addrRes = rootShell.execute("ip -4 addr show dev '$iface' scope global", timeoutSeconds = 4)
-        if (addrRes.isSuccess && addrRes.stdout.isNotBlank()) {
-            val cidrMatch = Regex("""inet\s+(\d+\.\d+\.\d+\.\d+)/(\d+)""").find(addrRes.stdout)
+        if (addr4Output.isNotBlank()) {
+            val cidrMatch = Regex("""inet\s+(\d+\.\d+\.\d+\.\d+)/(\d+)""").find(addr4Output)
             if (cidrMatch != null) {
                 val parsedIp = cidrMatch.groupValues[1]
                 val parsedPrefix = cidrMatch.groupValues[2].toIntOrNull()
@@ -226,26 +238,23 @@ class NetworkInspector(
             }
         }
 
-        val v6AddrRes = rootShell.execute("ip -6 addr show dev '$iface' 2>/dev/null", timeoutSeconds = 4)
-        if (v6AddrRes.isSuccess && v6AddrRes.stdout.isNotBlank()) {
-            val parsedV6 = parseIp6AddrShow(v6AddrRes.stdout)
+        if (addr6Output.isNotBlank()) {
+            val parsedV6 = parseIp6AddrShow(addr6Output)
             if (parsedV6.isNotEmpty()) {
                 v6Details = parsedV6
                 v6Addrs = parsedV6.map { it.address }
             }
         }
 
-        val v4Res = rootShell.execute("ip -4 route show table all dev '$iface'", timeoutSeconds = 4)
-        if (v4Res.isSuccess && v4Res.stdout.isNotBlank()) {
-            val parsed = parseDefaultGateway(v4Res.stdout)
+        if (route4Output.isNotBlank()) {
+            val parsed = parseDefaultGateway(route4Output)
             if (parsed != null && IpValidator.isValidIpv4(parsed)) {
                 v4Gw = parsed
             }
         }
 
-        val v6Res = rootShell.execute("ip -6 route show table all dev '$iface'", timeoutSeconds = 4)
-        if (v6Res.isSuccess && v6Res.stdout.isNotBlank()) {
-            val parsed = parseDefaultGateway(v6Res.stdout)
+        if (route6Output.isNotBlank()) {
+            val parsed = parseDefaultGateway(route6Output)
             if (parsed != null && IpValidator.isValidIpv6(parsed)) {
                 v6Gw = IpValidator.stripZoneId(parsed)
             }
@@ -457,6 +466,48 @@ class NetworkInspector(
         const val PUBLIC_IPV6_URL = "https://ipv6.icanhazip.com"
         private const val PUBLIC_IP_TIMEOUT_MS = 5000
         private const val PUBLIC_IP_MAX_BYTES = 128
+        private const val BATCH_SECTION_PREFIX = "===GWSW_SEC:"
+        private const val BATCH_SECTION_SUFFIX = "==="
+
+        internal fun buildBatchedKernelInspectScript(interfaceNames: List<String>): String = buildString {
+            appendLine("IP_BIN=/system/bin/ip")
+            appendLine("[ -x \"\$IP_BIN\" ] || IP_BIN=ip")
+            appendLine("echo '${BATCH_SECTION_PREFIX}DNSRESOLVER${BATCH_SECTION_SUFFIX}'")
+            appendLine("dumpsys dnsresolver 2>/dev/null || true")
+            appendLine("echo '${BATCH_SECTION_PREFIX}NAT4${BATCH_SECTION_SUFFIX}'")
+            appendLine("iptables -t nat -S GWSW_DNS 2>/dev/null || true")
+            appendLine("echo '${BATCH_SECTION_PREFIX}NAT6${BATCH_SECTION_SUFFIX}'")
+            appendLine("ip6tables -t nat -S GWSW_DNS 2>/dev/null || true")
+            for (iface in interfaceNames.filter { IpValidator.isValidInterfaceName(it) }) {
+                appendLine("echo '${BATCH_SECTION_PREFIX}ADDR4:$iface${BATCH_SECTION_SUFFIX}'")
+                appendLine("\"\$IP_BIN\" -4 addr show dev '$iface' scope global 2>/dev/null || true")
+                appendLine("echo '${BATCH_SECTION_PREFIX}ADDR6:$iface${BATCH_SECTION_SUFFIX}'")
+                appendLine("\"\$IP_BIN\" -6 addr show dev '$iface' 2>/dev/null || true")
+                appendLine("echo '${BATCH_SECTION_PREFIX}ROUTE4:$iface${BATCH_SECTION_SUFFIX}'")
+                appendLine("\"\$IP_BIN\" -4 route show table all dev '$iface' 2>/dev/null || true")
+                appendLine("echo '${BATCH_SECTION_PREFIX}ROUTE6:$iface${BATCH_SECTION_SUFFIX}'")
+                appendLine("\"\$IP_BIN\" -6 route show table all dev '$iface' 2>/dev/null || true")
+            }
+        }
+
+        internal fun parseBatchedKernelOutput(output: String): Map<String, String> {
+            val sections = mutableMapOf<String, StringBuilder>()
+            var currentKey: String? = null
+            for (rawLine in output.lineSequence()) {
+                val trimmed = rawLine.trim()
+                if (trimmed.startsWith(BATCH_SECTION_PREFIX) && trimmed.endsWith(BATCH_SECTION_SUFFIX)) {
+                    val key = trimmed.removePrefix(BATCH_SECTION_PREFIX).removeSuffix(BATCH_SECTION_SUFFIX)
+                    currentKey = key
+                    sections.getOrPut(key) { StringBuilder() }
+                    continue
+                }
+                val key = currentKey ?: continue
+                val buf = sections.getOrPut(key) { StringBuilder() }
+                if (buf.isNotEmpty()) buf.append('\n')
+                buf.append(rawLine)
+            }
+            return sections.mapValues { it.value.toString() }
+        }
 
         internal fun isLikelyWifiInterface(name: String): Boolean {
             val lower = name.trim().lowercase()
