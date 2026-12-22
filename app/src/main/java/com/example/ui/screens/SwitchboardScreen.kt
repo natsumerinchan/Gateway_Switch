@@ -359,7 +359,11 @@ private fun CurrentNetworkHeroCard(
                                     append(active.interfaceName)
                                     active.netId?.let { append(" · netId ").append(it) }
                                     append(" · ")
-                                    append(if (active.isUp) "已连接" else "未连接")
+                                    append(
+                                        stringResource(
+                                            if (active.isUp) R.string.status_connected else R.string.status_disconnected,
+                                        ),
+                                    )
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -369,7 +373,7 @@ private fun CurrentNetworkHeroCard(
                 }
                 if (hasIpv6) {
                     SmallTagPill(
-                        text = "双栈 IPv6",
+                        text = stringResource(R.string.badge_dual_stack_ipv6),
                         color = MaterialTheme.colorScheme.secondary,
                     )
                 }
@@ -402,7 +406,7 @@ private fun CurrentNetworkHeroCard(
                     }
                     if (formattedTime != null) {
                         Text(
-                            text = "更新于 $formattedTime",
+                            text = stringResource(R.string.label_updated_at, formattedTime),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             modifier = Modifier.align(Alignment.CenterVertically),
@@ -472,7 +476,10 @@ private fun CurrentNetworkHeroCard(
                         (active.systemIpv4Address != active.ipv4Address || active.systemIpv4Prefix != active.ipv4Prefix)
                     ) {
                         Text(
-                            text = "系统设置: ${active.systemIpv4Address}/${active.systemIpv4Prefix}",
+                            text = stringResource(
+                                R.string.label_system_setting_value,
+                                "${active.systemIpv4Address}/${active.systemIpv4Prefix}",
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         )
@@ -486,7 +493,7 @@ private fun CurrentNetworkHeroCard(
                     )
                     if (active.systemIpv4Gateway.isNotBlank() && active.systemIpv4Gateway != active.ipv4Gateway) {
                         Text(
-                            text = "系统设置: ${active.systemIpv4Gateway}",
+                            text = stringResource(R.string.label_system_setting_value, active.systemIpv4Gateway),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         )
@@ -523,7 +530,10 @@ private fun CurrentNetworkHeroCard(
                 )
                 if (active.systemIpv4DnsServers.isNotEmpty() && active.systemIpv4DnsServers != active.ipv4DnsServers) {
                     Text(
-                        text = "系统设置: ${active.systemIpv4DnsServers.joinToString(" · ")}",
+                        text = stringResource(
+                            R.string.label_system_setting_value,
+                            active.systemIpv4DnsServers.joinToString(" · "),
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                     )
@@ -544,7 +554,7 @@ private fun CurrentNetworkHeroCard(
                     )
                     if (active.systemIpv6Gateway.isNotBlank() && active.systemIpv6Gateway != active.ipv6Gateway) {
                         Text(
-                            text = "系统设置: ${active.systemIpv6Gateway}",
+                            text = stringResource(R.string.label_system_setting_value, active.systemIpv6Gateway),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         )
@@ -558,7 +568,10 @@ private fun CurrentNetworkHeroCard(
                     )
                     if (active.systemIpv6DnsServers.isNotEmpty() && active.systemIpv6DnsServers != active.ipv6DnsServers) {
                         Text(
-                            text = "系统设置: ${active.systemIpv6DnsServers.joinToString(" · ")}",
+                            text = stringResource(
+                                R.string.label_system_setting_value,
+                                active.systemIpv6DnsServers.joinToString(" · "),
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         )
@@ -834,15 +847,24 @@ private fun Ipv6AddressesSection(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                SmallTagPill(text = info.scope.label, color = scopeColor)
+                                SmallTagPill(text = stringResource(info.scope.labelRes), color = scopeColor)
                                 if (info.isTemporary && info.scope != Ipv6AddressScope.GLOBAL_TEMP) {
-                                    SmallTagPill(text = "临时", color = MaterialTheme.colorScheme.tertiary)
+                                    SmallTagPill(
+                                        text = stringResource(R.string.ipv6_flag_temporary),
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                    )
                                 }
                                 if (info.isDeprecated) {
-                                    SmallTagPill(text = "已废弃", color = StatusWarning)
+                                    SmallTagPill(
+                                        text = stringResource(R.string.ipv6_flag_deprecated),
+                                        color = StatusWarning,
+                                    )
                                 }
                                 if (info.isTentative) {
-                                    SmallTagPill(text = "待确认", color = StatusWarning)
+                                    SmallTagPill(
+                                        text = stringResource(R.string.ipv6_flag_tentative),
+                                        color = StatusWarning,
+                                    )
                                 }
                             }
                             Text(
@@ -920,7 +942,7 @@ private fun EmptyProfilesCard(
                 ) {
                     Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("导入当前")
+                    Text(stringResource(R.string.action_import_current))
                 }
                 Button(
                     onClick = onCreateNew,
@@ -1027,7 +1049,7 @@ private fun GatewayProfileCard(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "更多操作",
+                            contentDescription = stringResource(R.string.action_more_options),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1089,7 +1111,7 @@ private fun GatewayProfileCard(
                 val ifaceList = IpValidator.parseInterfaceList(profile.interfaceName)
                 val ifaceBadge = when {
                     GatewayCommandBuilder.isAutoInterface(profile.interfaceName) ->
-                        "自动 → $activeInterfaceName"
+                        stringResource(R.string.badge_auto_iface_target, activeInterfaceName)
                     ifaceList.size > 1 ->
                         ifaceList.joinToString(" / ")
                     else ->
@@ -1114,7 +1136,10 @@ private fun GatewayProfileCard(
                     val ssidList = IpValidator.parseSsidList(profile.matchedWifiSsids)
                     val matchedNow = IpValidator.matchesWifiSsid(profile, currentWifiSsid)
                     SmallTagPill(
-                        text = "Wi-Fi: ${ssidList.joinToString(" / ").ifBlank { "未设置" }}",
+                        text = stringResource(
+                            R.string.badge_wifi_ssid,
+                            ssidList.joinToString(" / ").ifBlank { stringResource(R.string.value_not_set) },
+                        ),
                         color = if (matchedNow) StatusSuccess else MaterialTheme.colorScheme.tertiary,
                     )
                     if (profile.autoRestoreDhcpOnDisconnect) {
@@ -1141,24 +1166,24 @@ private fun GatewayProfileCard(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         MetricCell(
-                            label = "IPv4 地址",
+                            label = stringResource(R.string.label_ipv4_address),
                             value = if (profile.keepCurrentIpv4) {
                                 stringResource(R.string.value_keep_current)
                             } else if (profile.ipv4Address.isNotBlank()) {
                                 "${profile.ipv4Address}/${profile.ipv4Prefix}"
-                            } else "未修改",
+                            } else stringResource(R.string.value_unmodified),
                             modifier = Modifier.weight(1f),
                         )
                         MetricCell(
-                            label = "IPv4 网关",
-                            value = profile.ipv4Gateway.ifBlank { "未修改" },
+                            label = stringResource(R.string.label_ipv4_gateway),
+                            value = profile.ipv4Gateway.ifBlank { stringResource(R.string.value_unmodified) },
                             accentColor = accentColor,
                             modifier = Modifier.weight(1f),
                         )
                     }
                     if (profile.ipv4Dns.isNotBlank()) {
                         MetricCell(
-                            label = "IPv4 DNS",
+                            label = stringResource(R.string.label_ipv4_dns_short),
                             value = profile.ipv4Dns,
                         )
                     }
@@ -1166,14 +1191,14 @@ private fun GatewayProfileCard(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         if (profile.ipv6Gateway.isNotBlank()) {
                             MetricCell(
-                                label = "IPv6 网关",
+                                label = stringResource(R.string.label_ipv6_gateway),
                                 value = profile.ipv6Gateway,
                                 accentColor = MaterialTheme.colorScheme.secondary,
                             )
                         }
                         if (profile.ipv6Dns.isNotBlank()) {
                             MetricCell(
-                                label = "IPv6 DNS",
+                                label = stringResource(R.string.label_ipv6_dns_short),
                                 value = profile.ipv6Dns,
                                 accentColor = MaterialTheme.colorScheme.secondary,
                             )
@@ -1269,7 +1294,8 @@ private fun GatewayProfileCard(
     }
 }
 
+@Composable
 private fun formatShortTime(epochMs: Long): String {
-    val sdf = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-    return "上次 ${sdf.format(Date(epochMs))}"
+    val sdf = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    return stringResource(R.string.label_last_applied_time, sdf.format(Date(epochMs)))
 }

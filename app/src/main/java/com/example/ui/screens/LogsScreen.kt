@@ -182,7 +182,9 @@ private fun ExecutionLogCard(
             ) {
                 Icon(
                     imageVector = if (log.success) Icons.Filled.CheckCircle else Icons.Filled.Error,
-                    contentDescription = if (log.success) "成功" else "失败",
+                    contentDescription = stringResource(
+                        if (log.success) R.string.log_status_success else R.string.log_status_failed,
+                    ),
                     tint = statusColor,
                     modifier = Modifier.size(22.dp),
                 )
@@ -211,7 +213,9 @@ private fun ExecutionLogCard(
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "收起" else "展开",
+                    contentDescription = stringResource(
+                        if (expanded) R.string.action_collapse else R.string.action_expand,
+                    ),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -225,21 +229,21 @@ private fun ExecutionLogCard(
                 ) {
                     if (log.output.isNotBlank()) {
                         ConsoleBlock(
-                            label = "STDOUT",
+                            label = stringResource(R.string.log_stdout_label),
                             text = log.output,
                             onCopy = { onCopyText(log.output) },
                         )
                     }
                     if (log.errorOutput.isNotBlank()) {
                         ConsoleBlock(
-                            label = "STDERR",
+                            label = stringResource(R.string.log_stderr_label),
                             text = log.errorOutput,
                             accent = StatusError,
                             onCopy = { onCopyText(log.errorOutput) },
                         )
                     }
                     ConsoleBlock(
-                        label = "执行脚本",
+                        label = stringResource(R.string.log_script_label),
                         text = log.commandScript,
                         onCopy = { onCopyText(log.commandScript) },
                     )

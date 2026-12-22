@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.R
 
 /**
  * Helpers for checking background execution restrictions and jumping users directly
@@ -39,13 +40,13 @@ object BackgroundMonitorHelper {
         return granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    fun detectOemLabel(): String {
+    fun detectOemLabel(context: Context): String {
         val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
         val brand = Build.BRAND.orEmpty().lowercase()
         val combined = "$manufacturer $brand"
         return when {
             combined.contains("oppo") || combined.contains("oneplus") || combined.contains("realme") ->
-                "ColorOS / 一加 / 真我"
+                context.getString(R.string.oem_coloros)
             combined.contains("xiaomi") || combined.contains("redmi") || combined.contains("poco") ->
                 "HyperOS / MIUI"
             combined.contains("huawei") || combined.contains("honor") ->
@@ -56,7 +57,7 @@ object BackgroundMonitorHelper {
                 "Flyme"
             combined.contains("samsung") ->
                 "One UI"
-            else -> "Android 系统"
+            else -> context.getString(R.string.oem_android_generic)
         }
     }
 

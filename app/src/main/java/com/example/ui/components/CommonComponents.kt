@@ -149,8 +149,8 @@ fun NetworkTopologyCanvas(
     isUp: Boolean,
     hasIpv6: Boolean,
     interfaceLabel: String = "wlan0",
-    gatewayLabel: String = "未检测",
-    dnsLabel: String = "未检测",
+    gatewayLabel: String = stringResource(R.string.value_not_detected_short),
+    dnsLabel: String = stringResource(R.string.value_not_detected_short),
     isWired: Boolean = false,
     modifier: Modifier = Modifier,
 ) {

@@ -22,10 +22,10 @@ class GatewayRepository(
         profileDao.deleteById(id)
     }
 
-    suspend fun duplicateProfile(profile: GatewayProfile): Long {
+    suspend fun duplicateProfile(profile: GatewayProfile, copyName: String = "${profile.name} (Copy)"): Long {
         val copy = profile.copy(
             id = 0L,
-            name = "${profile.name} (副本)",
+            name = copyName,
             isLastApplied = false,
             lastAppliedAt = null,
             createdAt = System.currentTimeMillis(),

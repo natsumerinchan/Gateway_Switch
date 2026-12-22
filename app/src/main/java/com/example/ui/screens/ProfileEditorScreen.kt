@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -141,11 +142,12 @@ fun ProfileEditorScreen(
             listOf("wlan0", "eth0")).distinct()
     }
 
+    val context = LocalContext.current
     val prefixInt = ipv4PrefixText.toIntOrNull()
     val subnetHint = if (prefixInt != null && prefixInt in 1..32) {
-        "子网掩码：${IpValidator.prefixToSubnetMask(prefixInt)}"
+        stringResource(R.string.editor_subnet_mask_value, IpValidator.prefixToSubnetMask(prefixInt))
     } else {
-        "请输入 1～32 之间的整数"
+        stringResource(R.string.editor_subnet_mask_hint)
     }
 
     Scaffold(
@@ -180,7 +182,7 @@ fun ProfileEditorScreen(
                     IconButton(
                         onClick = {
                             val draft = buildDraft()
-                            val errs = IpValidator.validateProfile(draft)
+                            val errs = IpValidator.validateProfileMessages(draft).map { it.resolve(context) }
                             if (errs.isEmpty()) {
                                 validationErrors = emptyList()
                                 onPreviewScript(draft)
@@ -253,7 +255,13 @@ fun ProfileEditorScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("${stringResource(R.string.editor_import_current)}（${currentSnapshot.interfaceName}）")
+                        Text(
+                            stringResource(
+                                R.string.tools_import_current_iface,
+                                stringResource(R.string.editor_import_current),
+                                currentSnapshot.interfaceName,
+                            ),
+                        )
                     }
 
                     // Validation errors card
@@ -280,7 +288,7 @@ fun ProfileEditorScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Text(
-                                        text = "请检查以下参数",
+                                        text = stringResource(R.string.editor_validation_title),
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                     )
@@ -376,7 +384,7 @@ fun ProfileEditorScreen(
                                     },
                                     label = {
                                         if (isAutoChip) {
-                                            Text("自动 (共用网卡)")
+                                            Text(stringResource(R.string.editor_iface_auto_label))
                                         } else {
                                             Text(choice, style = MonoValueStyle)
                                         }
@@ -424,7 +432,7 @@ fun ProfileEditorScreen(
                                     if (selected) {
                                         Icon(
                                             imageVector = Icons.Filled.Check,
-                                            contentDescription = "已选颜色",
+                                            contentDescription = stringResource(R.string.editor_color_selected_desc),
                                             tint = Color(0xFF062020),
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -485,7 +493,7 @@ fun ProfileEditorScreen(
                                                 ipv4PrefixText = value
                                             }
                                         },
-                                        label = { Text("CIDR") },
+                                        label = { Text(stringResource(R.string.editor_cidr_label)) },
                                         placeholder = { Text("24") },
                                         textStyle = MonoValueStyle,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -505,7 +513,7 @@ fun ProfileEditorScreen(
                             value = ipv4Gateway,
                             onValueChange = { ipv4Gateway = it },
                             label = { Text(stringResource(R.string.editor_field_ipv4_gw)) },
-                            placeholder = { Text("192.168.1.1 或 192.168.1.2") },
+                            placeholder = { Text(stringResource(R.string.editor_ipv4_gw_hint)) },
                             textStyle = MonoValueStyle,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             singleLine = true,
@@ -535,20 +543,20 @@ fun ProfileEditorScreen(
                         ) {
                             AssistChip(
                                 onClick = { ipv4Dns = "223.5.5.5, 223.6.6.6" },
-                                label = { Text("阿里 DNS") },
+                                label = { Text(stringResource(R.string.editor_dns_preset_ali)) },
                             )
                             AssistChip(
                                 onClick = { ipv4Dns = "119.29.29.29, 182.254.116.116" },
-                                label = { Text("腾讯 DNS") },
+                                label = { Text(stringResource(R.string.editor_dns_preset_tencent)) },
                             )
                             AssistChip(
                                 onClick = { ipv4Dns = "1.1.1.1, 8.8.8.8" },
-                                label = { Text("CF / Google") },
+                                label = { Text(stringResource(R.string.editor_dns_preset_cf_google)) },
                             )
                             if (ipv4Gateway.isNotBlank()) {
                                 AssistChip(
                                     onClick = { ipv4Dns = ipv4Gateway.trim() },
-                                    label = { Text("同网关 DNS") },
+                                    label = { Text(stringResource(R.string.editor_dns_preset_same_gw)) },
                                 )
                             }
                         }
@@ -612,15 +620,15 @@ fun ProfileEditorScreen(
                                 ) {
                                     AssistChip(
                                         onClick = { ipv6Dns = "2400:3200::1, 2400:3200:baba::1" },
-                                        label = { Text("阿里 IPv6") },
+                                        label = { Text(stringResource(R.string.editor_ipv6_dns_preset_ali)) },
                                     )
                                     AssistChip(
                                         onClick = { ipv6Dns = "2402:4e00::, 2402:4e00:1::" },
-                                        label = { Text("腾讯 IPv6") },
+                                        label = { Text(stringResource(R.string.editor_ipv6_dns_preset_tencent)) },
                                     )
                                     AssistChip(
                                         onClick = { ipv6Dns = "2606:4700:4700::1111, 2001:4860:4860::8888" },
-                                        label = { Text("CF / Google") },
+                                        label = { Text(stringResource(R.string.editor_dns_preset_cf_google)) },
                                     )
                                 }
                             }
@@ -675,7 +683,7 @@ fun ProfileEditorScreen(
                                                 (existing + currentWifiSsid).joinToString(", ")
                                             }
                                         },
-                                        label = { Text("填入当前 Wi-Fi：$currentWifiSsid") },
+                                        label = { Text(stringResource(R.string.editor_insert_current_wifi, currentWifiSsid)) },
                                         modifier = Modifier.testTag("editor_insert_current_wifi_chip"),
                                     )
                                 }
@@ -768,7 +776,7 @@ fun ProfileEditorScreen(
                         OutlinedButton(
                             onClick = {
                                 val draft = buildDraft()
-                                val errs = IpValidator.validateProfile(draft)
+                                val errs = IpValidator.validateProfileMessages(draft).map { it.resolve(context) }
                                 if (errs.isEmpty()) {
                                     validationErrors = emptyList()
                                     onPreviewScript(draft)
@@ -787,7 +795,7 @@ fun ProfileEditorScreen(
                         Button(
                             onClick = {
                                 val draft = buildDraft()
-                                val errs = IpValidator.validateProfile(draft)
+                                val errs = IpValidator.validateProfileMessages(draft).map { it.resolve(context) }
                                 if (errs.isEmpty()) {
                                     validationErrors = emptyList()
                                     onSave(draft)

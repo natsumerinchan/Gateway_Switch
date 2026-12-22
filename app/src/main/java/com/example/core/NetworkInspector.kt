@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.example.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -271,11 +272,11 @@ class NetworkInspector(
 
         if (natV4Dns != null) {
             v4Dns = listOf(natV4Dns)
-            overrideNotes.add("IPv4 DNS NAT 重定向")
+            overrideNotes.add(context.getString(R.string.dns_override_ipv4_nat))
         }
         if (natV6Dns != null) {
             v6Dns = listOf(natV6Dns)
-            overrideNotes.add("IPv6 DNS NAT 重定向")
+            overrideNotes.add(context.getString(R.string.dns_override_ipv6_nat))
         }
 
         return snapshot.copy(
@@ -752,7 +753,7 @@ class NetworkInspector(
             val isV6 = IpValidator.isValidIpv6(clean)
             val isV4 = IpValidator.isValidIpv4(clean)
             if (!isV4 && !isV6) {
-                return@withContext PingResult(clean, false, "无效的 IPv4/IPv6 地址")
+                return@withContext PingResult(clean, false, context.getString(R.string.ping_invalid_ip))
             }
 
             val isLinkLocalV6 = isV6 && IpValidator.isLinkLocalIpv6(clean)
@@ -774,17 +775,18 @@ class NetworkInspector(
                     val rttMatch = Regex("""time=([0-9.]+)\s*ms""").find(shell.stdout)
                     val latency = rttMatch?.groupValues?.get(1)?.toDoubleOrNull()?.toLong()
                     val summary = if (shell.isSuccess) {
-                        val lossLine = shell.stdout.lineSequence().firstOrNull { it.contains("packet loss") } ?: "可达"
+                        val lossLine = shell.stdout.lineSequence().firstOrNull { it.contains("packet loss") }
+                            ?: context.getString(R.string.ping_reachable)
                         lossLine
                     } else {
-                        shell.stderr.ifBlank { shell.stdout.ifBlank { "目标不可达" } }
+                        shell.stderr.ifBlank { shell.stdout.ifBlank { context.getString(R.string.ping_unreachable) } }
                     }
                     return@withContext PingResult(displayTarget, shell.isSuccess, summary, latency)
                 } else {
                     return@withContext PingResult(
                         displayTarget,
                         false,
-                        cmdResult.exceptionOrNull()?.message ?: "目标参数无效",
+                        cmdResult.exceptionOrNull()?.message ?: context.getString(R.string.ping_invalid_target),
                     )
                 }
             }
@@ -809,11 +811,15 @@ class NetworkInspector(
                 PingResult(
                     target = displayTarget,
                     success = reachable,
-                    summary = if (reachable) "可达（Java Reachable 检测）" else "超时或不可达（可能禁用 ICMP/TCP Echo）",
+                    summary = if (reachable) {
+                        context.getString(R.string.ping_java_reachable)
+                    } else {
+                        context.getString(R.string.ping_java_unreachable)
+                    },
                     latencyMs = if (reachable) elapsed else null,
                 )
             } catch (e: Exception) {
-                PingResult(displayTarget, false, e.message ?: "检测失败")
+                PingResult(displayTarget, false, e.message ?: context.getString(R.string.ping_check_failed))
             }
         }
 
@@ -827,9 +833,9 @@ class NetworkInspector(
         if (!IpValidator.isValidHostnameOrIp(cleanDomain)) {
             return@withContext DiagnosticResult(
                 target = cleanDomain,
-                methodLabel = "校验失败",
+                methodLabel = context.getString(R.string.diag_validation_failed),
                 success = false,
-                output = "域名或 IP 格式无效：$cleanDomain",
+                output = context.getString(R.string.diag_invalid_domain_or_ip, cleanDomain),
             )
         }
         if (cleanServer.isNotEmpty() &&
@@ -838,9 +844,9 @@ class NetworkInspector(
         ) {
             return@withContext DiagnosticResult(
                 target = cleanDomain,
-                methodLabel = "校验失败",
+                methodLabel = context.getString(R.string.diag_validation_failed),
                 success = false,
-                output = "DNS 服务器地址无效：$cleanServer",
+                output = context.getString(R.string.diag_invalid_dns_server, cleanServer),
             )
         }
 
@@ -848,7 +854,12 @@ class NetworkInspector(
         // for structured A/AAAA + TTL + RTT output without relying on BusyBox nslookup availability.
         if (cleanServer.isNotEmpty() && IpValidator.isValidHostname(cleanDomain)) {
             val start = System.currentTimeMillis()
-            val queryRes = DnsQueryClient.query(cleanDomain, cleanServer, timeoutMs = 3500)
+            val queryRes = DnsQueryClient.query(
+                domain = cleanDomain,
+                serverIp = cleanServer,
+                timeoutMs = 3500,
+                messages = DnsQueryMessages.fromContext(context),
+            )
             val elapsed = System.currentTimeMillis() - start
             return@withContext queryRes.fold(
                 onSuccess = { text ->
@@ -865,7 +876,7 @@ class NetworkInspector(
                         target = cleanDomain,
                         methodLabel = "UDP DNS · $cleanServer",
                         success = false,
-                        output = err.message ?: "DNS 查询失败",
+                        output = err.message ?: context.getString(R.string.diag_dns_query_failed),
                         durationMs = elapsed,
                     )
                 },
@@ -893,7 +904,7 @@ class NetworkInspector(
                         target = cleanDomain,
                         methodLabel = "$method · Root",
                         success = shell.isSuccess,
-                        output = combined.ifBlank { "（无输出，退出码 ${shell.exitCode}）" },
+                        output = combined.ifBlank { context.getString(R.string.log_empty_output_with_code, shell.exitCode) },
                         durationMs = shell.durationMs,
                     )
                 }
@@ -907,20 +918,21 @@ class NetworkInspector(
             val elapsed = System.currentTimeMillis() - start
             val v4 = addrs.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }.distinct()
             val v6 = addrs.filterIsInstance<Inet6Address>().mapNotNull { it.hostAddress?.substringBefore("%") }.distinct()
+            val noneLabel = context.getString(R.string.value_none)
             val out = buildString {
-                appendLine("Resolver: 系统默认 DNS（遵循当前策略/NAT 重定向）")
+                appendLine(context.getString(R.string.diag_system_resolver_header))
                 appendLine("Query:    $cleanDomain")
                 appendLine("Elapsed:  ${elapsed} ms")
                 appendLine()
                 appendLine("[IPv4 / A]")
-                if (v4.isEmpty()) appendLine("  (无)") else v4.forEach { appendLine("  $it") }
+                if (v4.isEmpty()) appendLine("  ($noneLabel)") else v4.forEach { appendLine("  $it") }
                 appendLine()
                 appendLine("[IPv6 / AAAA]")
-                if (v6.isEmpty()) appendLine("  (无)") else v6.forEach { appendLine("  $it") }
+                if (v6.isEmpty()) appendLine("  ($noneLabel)") else v6.forEach { appendLine("  $it") }
             }.trimEnd()
             DiagnosticResult(
                 target = cleanDomain,
-                methodLabel = "系统解析器",
+                methodLabel = context.getString(R.string.diag_system_resolver_label),
                 success = true,
                 output = out,
                 durationMs = elapsed,
@@ -929,9 +941,12 @@ class NetworkInspector(
             val elapsed = System.currentTimeMillis() - start
             DiagnosticResult(
                 target = cleanDomain,
-                methodLabel = "系统解析器",
+                methodLabel = context.getString(R.string.diag_system_resolver_label),
                 success = false,
-                output = "解析失败：${e.message ?: "未知错误"}",
+                output = context.getString(
+                    R.string.diag_resolve_failed,
+                    e.message ?: context.getString(R.string.diag_unknown_error),
+                ),
                 durationMs = elapsed,
             )
         }
@@ -954,9 +969,9 @@ class NetworkInspector(
         if (scriptRes.isFailure) {
             return@withContext DiagnosticResult(
                 target = cleanTarget,
-                methodLabel = "校验失败",
+                methodLabel = context.getString(R.string.diag_validation_failed),
                 success = false,
-                output = scriptRes.exceptionOrNull()?.message ?: "目标格式无效",
+                output = scriptRes.exceptionOrNull()?.message ?: context.getString(R.string.diag_invalid_target),
             )
         }
         val script = scriptRes.getOrThrow()
@@ -976,12 +991,16 @@ class NetworkInspector(
                 append("[STDERR]\n").append(shell.stderr.trim())
             }
         }
-        val scopeLabel = if (hasRoot) "Root · main 表" else "普通权限 · APP 表"
+        val scopeLabel = if (hasRoot) {
+            context.getString(R.string.diag_scope_root)
+        } else {
+            context.getString(R.string.diag_scope_unprivileged)
+        }
         DiagnosticResult(
             target = cleanTarget,
             methodLabel = "$method · $scopeLabel",
             success = shell.isSuccess,
-            output = combined.ifBlank { "（无输出，退出码 ${shell.exitCode}）" },
+            output = combined.ifBlank { context.getString(R.string.log_empty_output_with_code, shell.exitCode) },
             durationMs = shell.durationMs,
         )
     }

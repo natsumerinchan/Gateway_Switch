@@ -7,11 +7,14 @@ import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.Ipv6AddressScope
 import com.example.core.MonitorNotificationFormatter
+import com.example.core.MonitorNotificationStrings
 import com.example.core.NetworkInspector
 import com.example.core.NotificationDisplayConfig
+import com.example.core.RootShell
 import com.example.core.TracerouteIpMode
 import com.example.core.WifiAutomationCoordinator
 import com.example.data.ThemeMode
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -394,7 +397,7 @@ class GatewayCoreTest {
             keepCurrentIpv4 = true,
             ipv4Gateway = "192.168.1.10",
         )
-        assertTrue(IpValidator.validateProfile(mixed).any { it.contains("互斥") || it.contains("不能与其他网卡同时勾选") })
+        assertTrue(IpValidator.validateProfileMessages(mixed).any { it.resId == R.string.val_auto_iface_exclusive })
         assertTrue(GatewayCommandBuilder.buildApplyScript(mixed).isFailure)
 
         // 3. Rejects shell separators (never split on ';' or whitespace)
@@ -630,8 +633,32 @@ class GatewayCoreTest {
         assertFalse(WifiAutomationCoordinator.isProfileActiveOnSnapshot(profile, partialSnap))
     }
 
+    private fun testNotificationStrings(): MonitorNotificationStrings = MonitorNotificationStrings(
+        noRootDetail = "未获取 Root 权限",
+        noRootShort = "未获 Root",
+        autoPausedDetail = "自动配置：已暂停",
+        autoPausedShort = "自动配置已暂停",
+        activeProfile = { "当前方案：$it" },
+        autoWaitingDetail = "自动配置：等待匹配 Wi-Fi",
+        autoWaitingShort = "等待匹配",
+        wifiConnected = { "Wi-Fi：$it" },
+        wifiDisconnectedDetail = "Wi-Fi：未连接",
+        wifiDisconnectedShort = "未连 Wi-Fi",
+        ifaceIp = { "网卡：$it" },
+        ifaceNoIpv4 = { "网卡：$it（暂无 IPv4）" },
+        ipv4Gw = { "IPv4 网关：$it" },
+        ipv4GwShort = { "GW $it" },
+        ipv4Dns = { "IPv4 DNS：$it" },
+        ipv6Gw = { "IPv6 网关：$it" },
+        ipv6Dns = { "IPv6 DNS：$it" },
+        updatedAt = { "更新于：$it" },
+        valueNone = "无",
+        monitoringNetwork = "正在监听网络变化",
+    )
+
     @Test
     fun monitorNotificationFormatterFormatsAllModes() {
+        val strings = testNotificationStrings()
         val snap = InterfaceSnapshot(
             interfaceName = "wlan0",
             isUp = true,
@@ -658,6 +685,7 @@ class GatewayCoreTest {
             snapshot = snap,
             activeProfileName = "旁路由 OpenWrt",
             updatedAtMillis = 1_700_000_000_000L,
+            strings = strings,
         )
         assertTrue(full.summaryText.contains("旁路由 OpenWrt"))
         assertTrue(full.summaryText.contains("Home_5G"))
@@ -686,6 +714,7 @@ class GatewayCoreTest {
             snapshot = snap,
             activeProfileName = "旁路由 OpenWrt",
             updatedAtMillis = null,
+            strings = strings,
         )
         assertTrue(paused.expandedText.contains("自动配置：已暂停"))
         assertFalse(paused.expandedText.contains("旁路由 OpenWrt"))
@@ -706,6 +735,7 @@ class GatewayCoreTest {
             snapshot = null,
             activeProfileName = null,
             updatedAtMillis = null,
+            strings = strings,
         )
         assertTrue(noRoot.summaryText.contains("未获 Root"))
         assertTrue(noRoot.expandedText.contains("未获取 Root 权限"))
@@ -726,6 +756,7 @@ class GatewayCoreTest {
             snapshot = null,
             activeProfileName = null,
             updatedAtMillis = null,
+            strings = strings,
         )
         assertEquals("自动配置已暂停", emptyFallback.summaryText)
         assertEquals("自动配置已暂停", emptyFallback.expandedText)
@@ -865,6 +896,31 @@ class GatewayCoreTest {
         assertEquals(ThemeMode.DARK, ThemeMode.fromStorage("dark"))
         assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStorage(null))
         assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStorage("invalid"))
+    }
+
+    @Test
+    fun rootShellTimeoutPreservesPartialOutputAndReturnsTimeoutCode() = runBlocking {
+        val shell = RootShell()
+        val result = shell.executeUnprivileged(
+            command = listOf("sh", "-c", "echo hop1; echo hop2; sleep 5"),
+            timeoutSeconds = 1,
+        )
+        assertEquals(RootShell.EXIT_TIMEOUT, result.exitCode)
+        assertTrue(result.stdout.contains("hop1"))
+        assertTrue(result.stdout.contains("hop2"))
+        assertTrue(result.stderr.contains("Command timed out"))
+        assertFalse(result.stderr.contains("Unable to invoke su"))
+    }
+
+    @Test
+    fun rootShellMissingExecutableReturnsCannotExecuteCode() = runBlocking {
+        val shell = RootShell()
+        val result = shell.executeUnprivileged(
+            command = listOf("/nonexistent/binary/gwsw_missing_cmd"),
+            timeoutSeconds = 2,
+        )
+        assertEquals(RootShell.EXIT_CANNOT_EXECUTE, result.exitCode)
+        assertFalse(result.stderr.contains("Command timed out"))
     }
 }
 

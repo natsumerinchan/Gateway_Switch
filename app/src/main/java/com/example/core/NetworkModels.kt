@@ -1,5 +1,8 @@
 package com.example.core
 
+import androidx.annotation.StringRes
+import com.example.R
+
 enum class RootStatus {
     CHECKING,
     GRANTED,
@@ -30,13 +33,13 @@ data class GatewayProfile(
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
-enum class Ipv6AddressScope(val label: String) {
-    GLOBAL("公网地址"),
-    GLOBAL_TEMP("临时公网"),
-    ULA("局域网 ULA"),
-    LINK_LOCAL("链路本地"),
-    LOOPBACK("回环"),
-    OTHER("其他"),
+enum class Ipv6AddressScope(@StringRes val labelRes: Int) {
+    GLOBAL(R.string.ipv6_scope_global),
+    GLOBAL_TEMP(R.string.ipv6_scope_global_temp),
+    ULA(R.string.ipv6_scope_ula),
+    LINK_LOCAL(R.string.ipv6_scope_link_local),
+    LOOPBACK(R.string.ipv6_scope_loopback),
+    OTHER(R.string.ipv6_scope_other),
 }
 
 data class Ipv6AddressInfo(
@@ -91,10 +94,10 @@ data class PingResult(
     val latencyMs: Long? = null,
 )
 
-enum class TracerouteIpMode(val label: String) {
-    AUTO("自动"),
-    IPV4("IPv4"),
-    IPV6("IPv6"),
+enum class TracerouteIpMode(@StringRes val labelRes: Int) {
+    AUTO(R.string.tools_traceroute_mode_auto),
+    IPV4(R.string.tools_traceroute_mode_ipv4),
+    IPV6(R.string.tools_traceroute_mode_ipv6),
 }
 
 data class DiagnosticResult(

@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.MonitorNotificationFormatter
+import com.example.core.MonitorNotificationStrings
 import com.example.core.NotificationDisplayConfig
 import com.example.core.RootStatus
 import com.example.data.AppPreferences
@@ -87,6 +89,8 @@ fun SettingsScreen(
     val previewSnapshot = remember(state.interfaces, state.selectedInterfaceName) {
         state.activeSnapshot.takeIf { state.interfaces.isNotEmpty() }
     }
+    val context = LocalContext.current
+    val notifyStrings = remember(context) { MonitorNotificationStrings.fromContext(context) }
     val notificationPreview = remember(
         notifyConfig,
         state.rootStatus,
@@ -95,6 +99,7 @@ fun SettingsScreen(
         previewSnapshot,
         state.lastAppliedProfile,
         state.lastNetworkUpdatedAt,
+        notifyStrings,
     ) {
         MonitorNotificationFormatter.format(
             config = notifyConfig,
@@ -104,6 +109,7 @@ fun SettingsScreen(
             snapshot = previewSnapshot,
             activeProfileName = state.lastAppliedProfile?.name,
             updatedAtMillis = state.lastNetworkUpdatedAt,
+            strings = notifyStrings,
         )
     }
 
@@ -519,7 +525,7 @@ fun SettingsScreen(
                 }
 
                 val statusText = when {
-                    state.isUpdatingBootScript -> "正在更新 /data/adb/service.d/ 脚本…"
+                    state.isUpdatingBootScript -> stringResource(R.string.settings_boot_updating)
                     state.isBootScriptInstalled -> stringResource(R.string.tools_boot_status_installed)
                     else -> stringResource(R.string.tools_boot_status_missing)
                 }
@@ -570,7 +576,7 @@ fun SettingsScreen(
                                     selected = state.bootDelaySeconds == seconds,
                                     enabled = !state.isUpdatingBootScript,
                                     onClick = { onSelectBootDelay(seconds) },
-                                    label = { Text("$seconds 秒") },
+                                    label = { Text(stringResource(R.string.settings_boot_delay_seconds, seconds)) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
                                         selectedLabelColor = MaterialTheme.colorScheme.primary,

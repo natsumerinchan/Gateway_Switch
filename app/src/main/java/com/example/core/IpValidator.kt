@@ -1,8 +1,25 @@
 package com.example.core
 
+import android.content.Context
+import androidx.annotation.StringRes
+import com.example.R
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+
+data class ValidationMessage(
+    @StringRes val resId: Int,
+    val args: List<Any> = emptyList(),
+    val fallbackText: String,
+) {
+    fun resolve(context: Context): String =
+        if (args.isEmpty()) context.getString(resId)
+        else context.getString(resId, *args.toTypedArray())
+}
+
+class ProfileValidationException(
+    val validationMessage: ValidationMessage,
+) : IllegalArgumentException(validationMessage.fallbackText)
 
 object IpValidator {
 
@@ -303,48 +320,55 @@ object IpValidator {
         return bytes
     }
 
-    fun validateProfile(profile: GatewayProfile): List<String> {
-        val errors = mutableListOf<String>()
+    fun validateProfile(profile: GatewayProfile): List<String> =
+        validateProfileMessages(profile).map { it.fallbackText }
+
+    fun validateProfileMessages(profile: GatewayProfile): List<ValidationMessage> {
+        val errors = mutableListOf<ValidationMessage>()
         if (profile.name.isBlank()) {
-            errors.add("请输入配置方案名称")
+            errors.add(ValidationMessage(R.string.val_name_required, fallbackText = "Please enter a profile name"))
         }
         val (ifaceTokens, invalidIfaces) = validateInterfaceSelection(profile.interfaceName)
         when {
             ifaceTokens.isEmpty() ->
-                errors.add("请选择至少一张网卡接口或选择自动模式")
+                errors.add(ValidationMessage(R.string.val_iface_required, fallbackText = "Select at least one interface or auto mode"))
             ifaceTokens.size > 1 && ifaceTokens.any { it.equals(GatewayCommandBuilder.AUTO_INTERFACE, ignoreCase = true) } ->
-                errors.add("自动模式不能与其他网卡同时勾选")
-            invalidIfaces.isNotEmpty() ->
-                errors.add("网卡接口名称格式无效：${invalidIfaces.joinToString(", ")}")
+                errors.add(ValidationMessage(R.string.val_auto_iface_exclusive, fallbackText = "Auto mode cannot be combined with specific interfaces"))
+            invalidIfaces.isNotEmpty() -> {
+                val joined = invalidIfaces.joinToString(", ")
+                errors.add(ValidationMessage(R.string.val_iface_invalid, listOf(joined), "Invalid interface name: $joined"))
+            }
         }
 
         if (!profile.keepCurrentIpv4) {
             if (profile.ipv4Address.isBlank()) {
-                errors.add("未勾选“保留当前 IPv4”时，请填写 IPv4 地址")
+                errors.add(ValidationMessage(R.string.val_ipv4_required, fallbackText = "Enter an IPv4 address when keep current IPv4 is disabled"))
             } else if (!isValidIpv4(profile.ipv4Address)) {
-                errors.add("IPv4 地址格式无效：${profile.ipv4Address}")
+                errors.add(ValidationMessage(R.string.val_ipv4_invalid, listOf(profile.ipv4Address), "Invalid IPv4 address: ${profile.ipv4Address}"))
             }
             if (!isValidPrefixLength(profile.ipv4Prefix)) {
-                errors.add("前缀长度必须在 1 到 32 之间")
+                errors.add(ValidationMessage(R.string.val_prefix_range, fallbackText = "Prefix length must be between 1 and 32"))
             }
         }
 
         if (profile.ipv4Gateway.isNotBlank() && !isValidIpv4(profile.ipv4Gateway)) {
-            errors.add("IPv4 网关格式无效：${profile.ipv4Gateway}")
+            errors.add(ValidationMessage(R.string.val_ipv4_gw_invalid, listOf(profile.ipv4Gateway), "Invalid IPv4 gateway: ${profile.ipv4Gateway}"))
         }
 
         val (v4DnsList, v4Invalid) = validateIpv4DnsList(profile.ipv4Dns)
         if (v4Invalid.isNotEmpty()) {
-            errors.add("IPv4 DNS 格式无效：${v4Invalid.joinToString(", ")}")
+            val joined = v4Invalid.joinToString(", ")
+            errors.add(ValidationMessage(R.string.val_ipv4_dns_invalid, listOf(joined), "Invalid IPv4 DNS: $joined"))
         }
 
         if (profile.ipv6Enabled) {
             if (profile.ipv6Gateway.isNotBlank() && !isValidIpv6(profile.ipv6Gateway)) {
-                errors.add("IPv6 网关格式无效：${profile.ipv6Gateway}")
+                errors.add(ValidationMessage(R.string.val_ipv6_gw_invalid, listOf(profile.ipv6Gateway), "Invalid IPv6 gateway: ${profile.ipv6Gateway}"))
             }
             val (_, v6Invalid) = validateIpv6DnsList(profile.ipv6Dns)
             if (v6Invalid.isNotEmpty()) {
-                errors.add("IPv6 DNS 格式无效：${v6Invalid.joinToString(", ")}")
+                val joined = v6Invalid.joinToString(", ")
+                errors.add(ValidationMessage(R.string.val_ipv6_dns_invalid, listOf(joined), "Invalid IPv6 DNS: $joined"))
             }
         }
 
@@ -354,17 +378,18 @@ object IpValidator {
             (profile.ipv6Enabled && (profile.ipv6Gateway.isNotBlank() || parseDnsList(profile.ipv6Dns).isNotEmpty()))
 
         if (!hasAnyAction) {
-            errors.add("请至少配置一项 IPv4 地址、网关或 DNS 参数")
+            errors.add(ValidationMessage(R.string.val_action_required, fallbackText = "Configure at least one IPv4 address, gateway, or DNS entry"))
         }
 
         if (profile.wifiSsidMatchEnabled) {
             val ssids = parseSsidList(profile.matchedWifiSsids)
             if (ssids.isEmpty()) {
-                errors.add("启用 Wi-Fi 匹配时，请填写至少一个 Wi-Fi 名称（SSID）")
+                errors.add(ValidationMessage(R.string.val_wifi_ssid_required, fallbackText = "Enter at least one Wi-Fi SSID when matching is enabled"))
             } else {
                 val invalidSsids = ssids.filterNot { isValidWifiSsid(it) }
                 if (invalidSsids.isNotEmpty()) {
-                    errors.add("Wi-Fi 名称包含无效字符或过长：${invalidSsids.joinToString(", ")}")
+                    val joined = invalidSsids.joinToString(", ")
+                    errors.add(ValidationMessage(R.string.val_wifi_ssid_invalid, listOf(joined), "Invalid or overly long Wi-Fi SSID: $joined"))
                 }
             }
         }

@@ -23,8 +23,10 @@ import com.example.core.FormattedMonitorNotification
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.MonitorNotificationFormatter
+import com.example.core.MonitorNotificationStrings
 import com.example.core.NetworkInspector
 import com.example.core.RootShell
+import com.example.core.ShellMessages
 import com.example.core.WifiAutomationCoordinator
 import com.example.core.WifiEvaluateOutcome
 import com.example.data.AppDatabase
@@ -69,7 +71,7 @@ class WifiMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        rootShell = RootShell()
+        rootShell = RootShell(ShellMessages.fromContext(applicationContext))
         inspector = NetworkInspector(applicationContext, rootShell)
         preferences = AppPreferences(applicationContext)
         val db = AppDatabase.getInstance(applicationContext)
@@ -247,6 +249,7 @@ class WifiMonitorService : Service() {
                     ?: wifiIface
                     ?: "wlan0"
                 val outcome = WifiAutomationCoordinator.evaluate(
+                    context = applicationContext,
                     currentSsid = ssid,
                     interfaces = list,
                     preferredInterfaceName = preferredIface,
@@ -355,6 +358,7 @@ class WifiMonitorService : Service() {
             snapshot = lastSnapshot,
             activeProfileName = lastActiveProfileName,
             updatedAtMillis = lastUpdatedAtMs,
+            strings = MonitorNotificationStrings.fromContext(applicationContext),
         )
 
     private fun updateNotificationFromCache() {

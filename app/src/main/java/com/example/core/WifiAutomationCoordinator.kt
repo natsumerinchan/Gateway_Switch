@@ -1,5 +1,7 @@
 package com.example.core
 
+import android.content.Context
+import com.example.R
 import com.example.data.AppPreferences
 import com.example.data.GatewayRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -198,6 +200,7 @@ object WifiAutomationCoordinator {
     }
 
     suspend fun evaluate(
+        context: Context,
         currentSsid: String?,
         interfaces: List<InterfaceSnapshot>,
         preferredInterfaceName: String,
@@ -271,6 +274,7 @@ object WifiAutomationCoordinator {
                     }
 
                     return applyMatchedProfile(
+                        context = context,
                         profile = matchedProfile,
                         matchedSsid = currentSsid,
                         targetIface = targetIface,
@@ -292,10 +296,15 @@ object WifiAutomationCoordinator {
                         targetSnap?.activeDnsOverrideNote?.isNotBlank() == true
                     if (needsRestore) {
                         return restoreDhcpAuto(
+                            context = context,
                             profile = lastApplied,
                             interfaceName = targetIface,
                             reconnectWifi = true,
-                            reasonLabel = "切换 Wi-Fi 自动恢复 DHCP（${prevSsid ?: "原 Wi-Fi"} → $currentSsid）",
+                            reasonLabel = context.getString(
+                                R.string.auto_restore_switch_wifi_reason,
+                                prevSsid ?: context.getString(R.string.auto_restore_prev_wifi_fallback),
+                                currentSsid,
+                            ),
                             rootShell = rootShell,
                             repository = repository,
                         )
@@ -316,10 +325,14 @@ object WifiAutomationCoordinator {
                         targetSnap?.activeDnsOverrideNote?.isNotBlank() == true
                     if (needsCleanup) {
                         return restoreDhcpAuto(
+                            context = context,
                             profile = lastApplied,
                             interfaceName = targetIface,
                             reconnectWifi = false,
-                            reasonLabel = "Wi-Fi 断连自动恢复 DHCP（${prevSsid ?: "已断开"}）",
+                            reasonLabel = context.getString(
+                                R.string.auto_restore_disconnect_reason,
+                                prevSsid ?: context.getString(R.string.auto_restore_disconnected_fallback),
+                            ),
                             rootShell = rootShell,
                             repository = repository,
                         )
@@ -333,6 +346,7 @@ object WifiAutomationCoordinator {
     }
 
     private suspend fun applyMatchedProfile(
+        context: Context,
         profile: GatewayProfile,
         matchedSsid: String,
         targetIface: String,
@@ -358,7 +372,7 @@ object WifiAutomationCoordinator {
 
         val result = rootShell.execute(scriptResult.getOrThrow(), timeoutSeconds = 25)
         repository.recordExecutionLog(
-            profileName = "Wi-Fi 匹配自动应用 · ${profile.name} ($matchedSsid)",
+            profileName = context.getString(R.string.auto_apply_log_name, profile.name, matchedSsid),
             interfaceName = if (isMulti) selectedIfaces.joinToString(", ") else targetIface,
             result = result,
         )
@@ -370,16 +384,25 @@ object WifiAutomationCoordinator {
             lastAutoApplyAttemptAtMs = 0L
             lastAutoRestoredAtMs = 0L
             _events.tryEmit(WifiAutomationEvent.Applied(profile.id, targetIface, matchedSsid))
-            _events.tryEmit(WifiAutomationEvent.Toast("匹配 Wi-Fi「$matchedSsid」已自动切换至：${profile.name}"))
+            _events.tryEmit(
+                WifiAutomationEvent.Toast(
+                    context.getString(R.string.auto_apply_toast_success, matchedSsid, profile.name),
+                ),
+            )
             WifiEvaluateOutcome.APPLIED
         } else {
             lastAutoAppliedSsid = null
-            _events.tryEmit(WifiAutomationEvent.Toast("自动切换失败（退出码 ${result.exitCode}），请在日志中查看详情"))
+            _events.tryEmit(
+                WifiAutomationEvent.Toast(
+                    context.getString(R.string.auto_apply_toast_failed, result.exitCode),
+                ),
+            )
             WifiEvaluateOutcome.FAILED
         }
     }
 
     private suspend fun restoreDhcpAuto(
+        context: Context,
         profile: GatewayProfile,
         interfaceName: String,
         reconnectWifi: Boolean,
@@ -408,10 +431,18 @@ object WifiAutomationCoordinator {
         return if (result.isSuccess) {
             repository.clearAppliedFlags()
             _events.tryEmit(WifiAutomationEvent.AutoRestoredDhcp(interfaceName))
-            _events.tryEmit(WifiAutomationEvent.Toast("$reasonLabel（${profile.name}）"))
+            _events.tryEmit(
+                WifiAutomationEvent.Toast(
+                    context.getString(R.string.auto_restore_toast_success, reasonLabel, profile.name),
+                ),
+            )
             WifiEvaluateOutcome.RESTORED_DHCP
         } else {
-            _events.tryEmit(WifiAutomationEvent.Toast("自动恢复 DHCP 失败（退出码 ${result.exitCode}），请查看日志"))
+            _events.tryEmit(
+                WifiAutomationEvent.Toast(
+                    context.getString(R.string.auto_restore_toast_failed, result.exitCode),
+                ),
+            )
             WifiEvaluateOutcome.FAILED
         }
     }

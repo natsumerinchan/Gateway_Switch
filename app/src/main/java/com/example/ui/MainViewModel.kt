@@ -8,8 +8,10 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.core.BackgroundMonitorHelper
 import com.example.core.DiagnosticResult
 import com.example.core.GatewayCommandBuilder
@@ -19,9 +21,11 @@ import com.example.core.IpValidator
 import com.example.core.NetworkInspector
 import com.example.core.NotificationDisplayConfig
 import com.example.core.PingResult
+import com.example.core.ProfileValidationException
 import com.example.core.PublicIpState
 import com.example.core.RootShell
 import com.example.core.RootStatus
+import com.example.core.ShellMessages
 import com.example.core.TracerouteIpMode
 import com.example.core.WifiAutomationCoordinator
 import com.example.core.WifiAutomationEvent
@@ -109,8 +113,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val connectivityManager =
         application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    private val rootShell = RootShell()
+    private val rootShell = RootShell(ShellMessages.fromContext(application))
     private val inspector = NetworkInspector(application, rootShell)
+
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        getApplication<Application>().getString(resId, *args)
+
+    private fun formatError(throwable: Throwable?, @StringRes fallbackRes: Int): String =
+        when (throwable) {
+            is ProfileValidationException -> throwable.validationMessage.resolve(getApplication())
+            else -> throwable?.message?.takeIf { it.isNotBlank() } ?: str(fallbackRes)
+        }
     private val preferences = AppPreferences(application)
     private val db = AppDatabase.getInstance(application)
     private val repository = GatewayRepository(db.gatewayProfileDao(), db.executionLogDao())
@@ -156,7 +169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isBackgroundMonitorRunning: Boolean = false,
         val isIgnoringBatteryOptimizations: Boolean = false,
         val hasNotificationPermission: Boolean = true,
-        val oemLabel: String = BackgroundMonitorHelper.detectOemLabel(),
+        val oemLabel: String = "",
         val autoConfigEnabled: Boolean = true,
         val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
         val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -171,7 +184,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isBackgroundMonitorRunning = WifiMonitorService.isRunning.value,
             isIgnoringBatteryOptimizations = BackgroundMonitorHelper.isIgnoringBatteryOptimizations(application),
             hasNotificationPermission = BackgroundMonitorHelper.hasNotificationPermission(application),
-            oemLabel = BackgroundMonitorHelper.detectOemLabel(),
+            oemLabel = BackgroundMonitorHelper.detectOemLabel(application),
             autoConfigEnabled = preferences.autoConfigEnabled,
             notificationDisplayConfig = preferences.notificationDisplayConfig,
             themeMode = preferences.themeMode,
@@ -371,7 +384,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isBackgroundMonitorRunning = WifiMonitorService.isRunning.value,
                 isIgnoringBatteryOptimizations = BackgroundMonitorHelper.isIgnoringBatteryOptimizations(app),
                 hasNotificationPermission = BackgroundMonitorHelper.hasNotificationPermission(app),
-                oemLabel = BackgroundMonitorHelper.detectOemLabel(),
+                oemLabel = BackgroundMonitorHelper.detectOemLabel(app),
                 autoConfigEnabled = preferences.autoConfigEnabled,
                 notificationDisplayConfig = preferences.notificationDisplayConfig,
                 themeMode = preferences.themeMode,
@@ -393,10 +406,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (ephemeral.value.rootStatus == RootStatus.GRANTED) {
                 refreshNetwork(useRoot = true, fetchPublicIp = false, allowWifiAutomation = true)
             }
-            _toastMessage.tryEmit("已开启自动配置")
+            _toastMessage.tryEmit(str(R.string.msg_auto_config_enabled))
         } else {
             WifiMonitorService.refreshNotification(app)
-            _toastMessage.tryEmit("已暂停自动配置（仅保留监测与手动切换）")
+            _toastMessage.tryEmit(str(R.string.msg_auto_config_paused))
         }
     }
 
@@ -414,17 +427,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) {
             val started = WifiMonitorService.start(app)
             if (started) {
-                _toastMessage.tryEmit("已开启后台 Wi-Fi 监测服务")
+                _toastMessage.tryEmit(str(R.string.msg_bg_monitor_started))
             } else {
                 preferences.backgroundWifiMonitorEnabled = false
                 ephemeral.update { it.copy(backgroundWifiMonitorEnabled = false) }
-                _toastMessage.tryEmit("后台监测服务启动失败，请检查系统通知与后台运行权限")
+                _toastMessage.tryEmit(str(R.string.msg_bg_monitor_start_failed))
             }
             refreshBackgroundStatus()
         } else {
             WifiMonitorService.stop(app)
             ephemeral.update { it.copy(isBackgroundMonitorRunning = false) }
-            _toastMessage.tryEmit("已关闭后台 Wi-Fi 监测服务")
+            _toastMessage.tryEmit(str(R.string.msg_bg_monitor_stopped))
         }
     }
 
@@ -456,7 +469,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 ephemeral.update { it.copy(isBootScriptInstalled = false) }
-                _toastMessage.tryEmit("已关闭 service.d 开机拉起后台")
+                _toastMessage.tryEmit(str(R.string.msg_boot_fallback_disabled))
             }
         }
     }
@@ -489,13 +502,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ephemeral.update {
                 it.copy(
                     scriptPreview = ScriptPreviewState(
-                        title = "开机拉起脚本 · ${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}",
+                        title = str(R.string.title_boot_script_preview, GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH),
                         script = result.getOrThrow(),
                     ),
                 )
             }
         } else {
-            _toastMessage.tryEmit(result.exceptionOrNull()?.message ?: "开机脚本生成失败")
+            _toastMessage.tryEmit(formatError(result.exceptionOrNull(), R.string.msg_boot_script_gen_failed))
         }
     }
 
@@ -515,12 +528,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (isNotEmpty()) append("\n\n")
                     append("[STDERR]\n").append(result.stderr)
                 }
-                if (isBlank()) append("暂无输出（退出码 ${result.exitCode}）")
+                if (isBlank()) append(str(R.string.log_no_output_with_code, result.exitCode))
             }
             ephemeral.update {
                 it.copy(
                     scriptPreview = ScriptPreviewState(
-                        title = "开机执行日志 · ${GatewayCommandBuilder.SERVICE_D_LOG_PATH}",
+                        title = str(R.string.title_boot_log_preview, GatewayCommandBuilder.SERVICE_D_LOG_PATH),
                         script = content,
                     ),
                 )
@@ -563,21 +576,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (bootScriptResult.isFailure) {
             if (emitToast) {
-                _toastMessage.tryEmit(bootScriptResult.exceptionOrNull()?.message ?: "开机脚本生成失败")
+                _toastMessage.tryEmit(formatError(bootScriptResult.exceptionOrNull(), R.string.msg_boot_script_gen_failed))
             }
             return false
         }
         val installResult = GatewayCommandBuilder.buildInstallServiceDScript(bootScriptResult.getOrThrow())
         if (installResult.isFailure) {
             if (emitToast) {
-                _toastMessage.tryEmit(installResult.exceptionOrNull()?.message ?: "安装脚本生成失败")
+                _toastMessage.tryEmit(formatError(installResult.exceptionOrNull(), R.string.msg_boot_install_gen_failed))
             }
             return false
         }
         ephemeral.update { it.copy(isUpdatingBootScript = true) }
         val shellResult = rootShell.execute(installResult.getOrThrow(), timeoutSeconds = 12)
         repository.recordExecutionLog(
-            profileName = "写入开机拉起后台脚本",
+            profileName = str(R.string.log_boot_script_install),
             interfaceName = "service.d",
             result = shellResult,
         )
@@ -590,8 +603,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (emitToast) {
             _toastMessage.tryEmit(
-                if (ok) "已写入 ${GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH}"
-                else "写入开机脚本失败（退出码 ${shellResult.exitCode}），请在日志查看",
+                if (ok) str(R.string.msg_boot_script_written, GatewayCommandBuilder.SERVICE_D_SCRIPT_PATH)
+                else str(R.string.msg_boot_script_write_failed, shellResult.exitCode),
             )
         }
         return ok
@@ -604,7 +617,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             timeoutSeconds = 10,
         )
         repository.recordExecutionLog(
-            profileName = "移除开机脚本",
+            profileName = str(R.string.log_boot_script_remove),
             interfaceName = uiState.value.selectedInterfaceName,
             result = shellResult,
         )
@@ -616,8 +629,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (emitToast) {
             _toastMessage.tryEmit(
-                if (shellResult.isSuccess) "已移除 /data/adb/service.d/ 开机脚本"
-                else "移除开机脚本失败（退出码 ${shellResult.exitCode}）",
+                if (shellResult.isSuccess) str(R.string.msg_boot_script_removed)
+                else str(R.string.msg_boot_script_remove_failed, shellResult.exitCode),
             )
         }
     }
@@ -716,6 +729,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         WifiAutomationCoordinator.evaluate(
+            context = getApplication(),
             currentSsid = currentSsid,
             interfaces = interfaces,
             preferredInterfaceName = ephemeral.value.selectedInterfaceName,
@@ -749,7 +763,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val draft = if (fromCurrentNetwork) {
             GatewayProfile(
                 name = "",
-                description = "导入自 ${snap.interfaceName}",
+                description = str(R.string.draft_desc_imported_from, snap.interfaceName),
                 interfaceName = GatewayCommandBuilder.AUTO_INTERFACE,
                 keepCurrentIpv4 = snap.ipv4Address.isBlank(),
                 ipv4Address = snap.ipv4Address,
@@ -786,7 +800,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.saveProfile(profile)
             ephemeral.update { it.copy(editingProfile = null) }
-            _toastMessage.tryEmit("配置方案已保存")
+            _toastMessage.tryEmit(str(R.string.msg_profile_saved))
             if (profile.wifiSsidMatchEnabled && ephemeral.value.rootStatus == RootStatus.GRANTED) {
                 delay(150)
                 refreshNetwork(useRoot = true, fetchPublicIp = false, allowWifiAutomation = true)
@@ -796,8 +810,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun duplicateProfile(profile: GatewayProfile) {
         viewModelScope.launch {
-            repository.duplicateProfile(profile)
-            _toastMessage.tryEmit("已复制配置方案")
+            repository.duplicateProfile(profile, str(R.string.profile_copy_name, profile.name))
+            _toastMessage.tryEmit(str(R.string.msg_profile_duplicated))
         }
     }
 
@@ -814,7 +828,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ephemeral.update { it.copy(pendingDeleteProfile = null) }
         viewModelScope.launch {
             repository.deleteProfile(target.id)
-            _toastMessage.tryEmit("已删除配置方案")
+            _toastMessage.tryEmit(str(R.string.msg_profile_deleted))
         }
     }
 
@@ -833,20 +847,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (result.isSuccess) {
             val suffix = when {
-                isAuto -> "（自动网卡）"
-                isMulti -> "（多网卡 ${selectedIfaces.size}）"
+                isAuto -> str(R.string.preview_suffix_auto)
+                isMulti -> str(R.string.preview_suffix_multi, selectedIfaces.size)
                 else -> ""
             }
             ephemeral.update {
                 it.copy(
                     scriptPreview = ScriptPreviewState(
-                        title = "脚本预览 · ${profile.name.ifBlank { "未命名方案" }}$suffix",
+                        title = str(
+                            R.string.title_script_preview,
+                            profile.name.ifBlank { str(R.string.value_unnamed_profile) },
+                            suffix,
+                        ),
                         script = result.getOrThrow(),
                     ),
                 )
             }
         } else {
-            _toastMessage.tryEmit(result.exceptionOrNull()?.message ?: "脚本生成失败")
+            _toastMessage.tryEmit(formatError(result.exceptionOrNull(), R.string.msg_script_gen_failed))
         }
     }
 
@@ -857,13 +875,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ephemeral.update {
                 it.copy(
                     scriptPreview = ScriptPreviewState(
-                        title = "恢复 DHCP 脚本 · $iface",
+                        title = str(R.string.title_dhcp_script_preview, iface),
                         script = result.getOrThrow(),
                     ),
                 )
             }
         } else {
-            _toastMessage.tryEmit(result.exceptionOrNull()?.message ?: "脚本生成失败")
+            _toastMessage.tryEmit(formatError(result.exceptionOrNull(), R.string.msg_script_gen_failed))
         }
     }
 
@@ -897,7 +915,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             overrideInterfaceName = if (isAuto) targetIface else null,
         )
         if (scriptCheck.isFailure) {
-            _toastMessage.tryEmit(scriptCheck.exceptionOrNull()?.message ?: "配置校验未通过")
+            _toastMessage.tryEmit(formatError(scriptCheck.exceptionOrNull(), R.string.msg_validation_failed))
             return
         }
 
@@ -917,7 +935,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ephemeral.update { it.copy(currentWifiSsid = ssid) }
                 if (!IpValidator.matchesWifiSsid(profile, ssid)) {
                     _toastMessage.tryEmit(
-                        "当前 Wi-Fi（${ssid ?: "未连接"}）未匹配方案限定名称（${profile.matchedWifiSsids}），已跳过应用",
+                        str(
+                            R.string.msg_wifi_mismatch_skipped,
+                            ssid ?: str(R.string.value_disconnected),
+                            profile.matchedWifiSsids,
+                        ),
                     )
                     return@launch
                 }
@@ -951,7 +973,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             overrideInterfaceName = if (isAuto) targetIface else null,
         )
         if (scriptResult.isFailure) {
-            _toastMessage.tryEmit(scriptResult.exceptionOrNull()?.message ?: "配置校验未通过")
+            _toastMessage.tryEmit(formatError(scriptResult.exceptionOrNull(), R.string.msg_validation_failed))
             return
         }
         val script = scriptResult.getOrThrow()
@@ -968,11 +990,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.markApplied(profile.id)
                 WifiAutomationCoordinator.markAppliedManually(matchedSsid)
                 ephemeral.update { it.copy(selectedInterfaceName = targetIface) }
-                _toastMessage.tryEmit("已切换至：${profile.name}（${result.durationMs} ms）")
+                _toastMessage.tryEmit(str(R.string.msg_apply_success, profile.name, result.durationMs))
                 delay(400)
                 refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)
             } else {
-                _toastMessage.tryEmit("切换失败（退出码 ${result.exitCode}），请在日志中查看详情")
+                _toastMessage.tryEmit(str(R.string.msg_apply_failed, result.exitCode))
             }
         } finally {
             ephemeral.update { it.copy(applyingProfileId = null) }
@@ -985,7 +1007,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val scriptResult = GatewayCommandBuilder.buildRestoreDhcpScript(iface)
         if (scriptResult.isFailure) {
-            _toastMessage.tryEmit(scriptResult.exceptionOrNull()?.message ?: "接口名称无效")
+            _toastMessage.tryEmit(formatError(scriptResult.exceptionOrNull(), R.string.msg_invalid_interface_name))
             return
         }
         val script = scriptResult.getOrThrow()
@@ -999,18 +1021,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ephemeral.update { it.copy(isRestoringDhcp = true) }
             val result = rootShell.execute(script, timeoutSeconds = 20)
             repository.recordExecutionLog(
-                profileName = "恢复 DHCP 自动获取",
+                profileName = str(R.string.log_restore_dhcp_auto),
                 interfaceName = iface,
                 result = result,
             )
             if (result.isSuccess) {
                 WifiAutomationCoordinator.markManualDhcpRestored(ephemeral.value.currentWifiSsid)
                 repository.clearAppliedFlags()
-                _toastMessage.tryEmit("已触发 $iface 恢复 DHCP")
+                _toastMessage.tryEmit(str(R.string.msg_dhcp_success, iface))
                 delay(1500)
                 refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)
             } else {
-                _toastMessage.tryEmit("恢复 DHCP 失败（退出码 ${result.exitCode}）")
+                _toastMessage.tryEmit(str(R.string.msg_dhcp_failed, result.exitCode))
             }
             ephemeral.update { it.copy(isRestoringDhcp = false) }
         }
@@ -1073,7 +1095,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (isNotEmpty()) append("\n\n")
                     append("[STDERR]\n").append(result.stderr)
                 }
-                if (isBlank()) append("（无输出，退出码 ${result.exitCode}）")
+                if (isBlank()) append(str(R.string.log_empty_output_with_code, result.exitCode))
             }
             ephemeral.update { it.copy(isDumpingRoutes = false, routeDumpText = combined) }
         }
@@ -1082,7 +1104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearLogs() {
         viewModelScope.launch {
             repository.clearLogs()
-            _toastMessage.tryEmit("日志已清空")
+            _toastMessage.tryEmit(str(R.string.msg_logs_cleared))
         }
     }
 }

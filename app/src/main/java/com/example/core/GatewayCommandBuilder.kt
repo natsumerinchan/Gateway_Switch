@@ -95,9 +95,9 @@ object GatewayCommandBuilder {
         existingIpv6Dns: List<String> = emptyList(),
         overrideInterfaceName: String? = null,
     ): Result<String> {
-        val errors = IpValidator.validateProfile(profile)
+        val errors = IpValidator.validateProfileMessages(profile)
         if (errors.isNotEmpty()) {
-            return Result.failure(IllegalArgumentException(errors.first()))
+            return Result.failure(ProfileValidationException(errors.first()))
         }
 
         val cleanOverride = overrideInterfaceName?.trim()

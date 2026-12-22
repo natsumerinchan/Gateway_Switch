@@ -135,9 +135,9 @@ fun ToolsScreen(
                     }
                 }
                 val hint = when (state.rootStatus) {
-                    RootStatus.CHECKING -> "正在调用 su 检测管理员权限…"
-                    RootStatus.GRANTED -> "已成功获取 uid=0 权限，可直接切换 iproute2 策略路由表与 ndc DNS。"
-                    RootStatus.DENIED_OR_MISSING -> "当前未检测到 Root 权限（常见于未解锁/未授权环境）。你仍可预览并复制生成的 Shell 脚本。"
+                    RootStatus.CHECKING -> stringResource(R.string.tools_root_hint_checking)
+                    RootStatus.GRANTED -> stringResource(R.string.tools_root_hint_granted)
+                    RootStatus.DENIED_OR_MISSING -> stringResource(R.string.tools_root_hint_denied)
                 }
                 SelectionContainer {
                     Text(
@@ -181,7 +181,7 @@ fun ToolsScreen(
                             Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("重置 ${state.selectedInterfaceName}")
+                        Text(stringResource(R.string.tools_reset_iface_btn, state.selectedInterfaceName))
                     }
                 }
             }
@@ -195,7 +195,7 @@ fun ToolsScreen(
                     value = pingTarget,
                     onValueChange = { pingTarget = it },
                     label = { Text(stringResource(R.string.tools_ping_host_label)) },
-                    placeholder = { Text("192.168.1.1 或 fe80::1") },
+                    placeholder = { Text(stringResource(R.string.tools_ping_host_hint)) },
                     textStyle = MonoValueStyle,
                     singleLine = true,
                     modifier = Modifier
@@ -211,13 +211,13 @@ fun ToolsScreen(
                     if (active.ipv4Gateway.isNotBlank()) {
                         AssistChip(
                             onClick = { pingTarget = active.ipv4Gateway },
-                            label = { Text("当前 v4 网关") },
+                            label = { Text(stringResource(R.string.tools_ping_chip_cur_v4)) },
                         )
                     }
                     if (active.ipv6Gateway.isNotBlank()) {
                         AssistChip(
                             onClick = { pingTarget = active.ipv6Gateway },
-                            label = { Text("当前 v6 网关") },
+                            label = { Text(stringResource(R.string.tools_ping_chip_cur_v6)) },
                         )
                     }
                     AssistChip(
@@ -258,8 +258,11 @@ fun ToolsScreen(
                                     modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
+                                    val statusLabel = stringResource(
+                                        if (res.success) R.string.tools_ping_status_reachable else R.string.tools_ping_status_unreachable,
+                                    )
                                     Text(
-                                        text = "${res.target} · ${if (res.success) "可达" else "不可达"}" +
+                                        text = "${res.target} · $statusLabel" +
                                             (res.latencyMs?.let { " ($it ms)" } ?: ""),
                                         style = MonoValueStyle,
                                         color = color,
@@ -309,7 +312,7 @@ fun ToolsScreen(
                     value = nsServer,
                     onValueChange = { nsServer = it },
                     label = { Text(stringResource(R.string.tools_nslookup_server_label)) },
-                    placeholder = { Text("留空则使用系统默认 DNS") },
+                    placeholder = { Text(stringResource(R.string.tools_nslookup_server_hint)) },
                     textStyle = MonoValueStyle,
                     singleLine = true,
                     modifier = Modifier
@@ -325,13 +328,13 @@ fun ToolsScreen(
                     val addedServers = mutableSetOf<String>()
                     AssistChip(
                         onClick = { nsServer = "" },
-                        label = { Text("系统默认") },
+                        label = { Text(stringResource(R.string.tools_nslookup_chip_system_default)) },
                     )
                     active.ipv4DnsServers.distinct().forEach { dns ->
                         if (addedServers.add(dns)) {
                             AssistChip(
                                 onClick = { nsServer = dns },
-                                label = { Text("当前 v4 $dns") },
+                                label = { Text(stringResource(R.string.tools_nslookup_chip_cur_v4, dns)) },
                             )
                         }
                     }
@@ -339,20 +342,20 @@ fun ToolsScreen(
                         if (addedServers.add(dns)) {
                             AssistChip(
                                 onClick = { nsServer = dns },
-                                label = { Text("当前 v6 $dns") },
+                                label = { Text(stringResource(R.string.tools_nslookup_chip_cur_v6, dns)) },
                             )
                         }
                     }
                     if (active.ipv4Gateway.isNotBlank() && addedServers.add(active.ipv4Gateway)) {
                         AssistChip(
                             onClick = { nsServer = active.ipv4Gateway },
-                            label = { Text("v4 网关 ${active.ipv4Gateway}") },
+                            label = { Text(stringResource(R.string.tools_nslookup_chip_gw_v4, active.ipv4Gateway)) },
                         )
                     }
                     if (active.ipv6Gateway.isNotBlank() && addedServers.add(active.ipv6Gateway)) {
                         AssistChip(
                             onClick = { nsServer = active.ipv6Gateway },
-                            label = { Text("v6 网关 ${active.ipv6Gateway}") },
+                            label = { Text(stringResource(R.string.tools_nslookup_chip_gw_v6, active.ipv6Gateway)) },
                         )
                     }
                     listOf("223.5.5.5", "1.1.1.1", "2400:3200::1").forEach { pub ->
@@ -438,7 +441,7 @@ fun ToolsScreen(
                     value = traceTarget,
                     onValueChange = { traceTarget = it },
                     label = { Text(stringResource(R.string.tools_traceroute_target_label)) },
-                    placeholder = { Text("223.5.5.5 或 www.baidu.com") },
+                    placeholder = { Text(stringResource(R.string.tools_traceroute_target_hint)) },
                     textStyle = MonoValueStyle,
                     singleLine = true,
                     modifier = Modifier
@@ -460,13 +463,13 @@ fun ToolsScreen(
                     if (active.ipv4Gateway.isNotBlank()) {
                         AssistChip(
                             onClick = { traceTarget = active.ipv4Gateway },
-                            label = { Text("当前 v4 网关") },
+                            label = { Text(stringResource(R.string.tools_ping_chip_cur_v4)) },
                         )
                     }
                     if (active.ipv6Gateway.isNotBlank()) {
                         AssistChip(
                             onClick = { traceTarget = active.ipv6Gateway },
-                            label = { Text("当前 v6 网关") },
+                            label = { Text(stringResource(R.string.tools_ping_chip_cur_v6)) },
                         )
                     }
                 }
@@ -478,7 +481,7 @@ fun ToolsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "协议模式",
+                        text = stringResource(R.string.tools_traceroute_mode_label),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -487,7 +490,7 @@ fun ToolsScreen(
                             selected = traceIpMode == mode,
                             enabled = !state.isRunningTraceroute,
                             onClick = { traceIpMode = mode },
-                            label = { Text(mode.label) },
+                            label = { Text(stringResource(mode.labelRes)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
                                 selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -511,7 +514,7 @@ fun ToolsScreen(
                             selected = traceMaxHops == h,
                             enabled = !state.isRunningTraceroute,
                             onClick = { traceMaxHops = h },
-                            label = { Text("$h 跳") },
+                            label = { Text(stringResource(R.string.tools_traceroute_hops_value, h)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
                                 selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -660,7 +663,13 @@ fun ToolsScreen(
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(6.dp))
                         }
-                        Text("${stringResource(R.string.tools_route_dump_btn)} (${state.selectedInterfaceName})")
+                        Text(
+                            stringResource(
+                                R.string.tools_route_dump_btn_iface,
+                                stringResource(R.string.tools_route_dump_btn),
+                                state.selectedInterfaceName,
+                            ),
+                        )
                     }
                     if (state.routeDumpText.isNotBlank()) {
                         IconButton(onClick = { onCopyText(state.routeDumpText) }) {

@@ -1,11 +1,60 @@
 package com.example.core
 
+import android.content.Context
+import com.example.R
 import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.nio.ByteBuffer
 import kotlin.random.Random
+
+data class DnsQueryMessages(
+    val invalidDomain: (String) -> String,
+    val invalidServer: (String) -> String,
+    val resolveServerFailed: (String) -> String,
+    val queryFailed: String,
+    val noARecord: String,
+    val noAaaaRecord: String,
+    val invalidLabel: (String) -> String,
+    val packetTooShort: String,
+    val txMismatch: String,
+    val questionOverflow: String,
+    val pointerOverflow: String,
+    val nameOverflow: String,
+) {
+    companion object {
+        fun fromContext(context: Context): DnsQueryMessages = DnsQueryMessages(
+            invalidDomain = { context.getString(R.string.dns_err_invalid_domain, it) },
+            invalidServer = { context.getString(R.string.dns_err_invalid_server, it) },
+            resolveServerFailed = { context.getString(R.string.dns_err_resolve_server, it) },
+            queryFailed = context.getString(R.string.diag_dns_query_failed),
+            noARecord = context.getString(R.string.dns_no_a_record),
+            noAaaaRecord = context.getString(R.string.dns_no_aaaa_record),
+            invalidLabel = { context.getString(R.string.dns_err_invalid_label, it) },
+            packetTooShort = context.getString(R.string.dns_err_packet_too_short),
+            txMismatch = context.getString(R.string.dns_err_tx_mismatch),
+            questionOverflow = context.getString(R.string.dns_err_question_overflow),
+            pointerOverflow = context.getString(R.string.dns_err_pointer_overflow),
+            nameOverflow = context.getString(R.string.dns_err_name_overflow),
+        )
+
+        val DEFAULT = DnsQueryMessages(
+            invalidDomain = { "Invalid domain format: $it" },
+            invalidServer = { "Invalid DNS server address: $it" },
+            resolveServerFailed = { "Unable to resolve DNS server: $it" },
+            queryFailed = "DNS query failed",
+            noARecord = "(no A record)",
+            noAaaaRecord = "(no AAAA record)",
+            invalidLabel = { "Invalid DNS label length: $it" },
+            packetTooShort = "DNS response packet too short",
+            txMismatch = "DNS transaction ID mismatch",
+            questionOverflow = "DNS question section out of bounds",
+            pointerOverflow = "DNS compression pointer out of bounds",
+            nameOverflow = "DNS domain name decoding out of bounds",
+        )
+    }
+}
 
 /**
  * Lightweight, zero-dependency UDP DNS wire-protocol client (A & AAAA) used as a reliable
@@ -36,29 +85,30 @@ object DnsQueryClient {
         domain: String,
         serverIp: String,
         timeoutMs: Int = 3000,
+        messages: DnsQueryMessages = DnsQueryMessages.DEFAULT,
     ): Result<String> {
         val cleanDomain = domain.trim().trimEnd('.')
         val cleanServer = IpValidator.stripZoneId(serverIp.trim())
         if (!IpValidator.isValidHostname(cleanDomain)) {
-            return Result.failure(IllegalArgumentException("域名格式无效：$domain"))
+            return Result.failure(IllegalArgumentException(messages.invalidDomain(domain)))
         }
         if (!IpValidator.isValidIpv4(cleanServer) && !IpValidator.isValidIpv6(cleanServer)) {
-            return Result.failure(IllegalArgumentException("DNS 服务器地址无效：$serverIp"))
+            return Result.failure(IllegalArgumentException(messages.invalidServer(serverIp)))
         }
 
         val serverAddr = try {
             InetAddress.getByName(cleanServer)
         } catch (e: Exception) {
-            return Result.failure(IllegalArgumentException("无法解析 DNS 服务器：$cleanServer"))
+            return Result.failure(IllegalArgumentException(messages.resolveServerFailed(cleanServer)))
         }
 
         val start = System.currentTimeMillis()
-        val aResult = runSingleQuery(cleanDomain, TYPE_A, serverAddr, timeoutMs)
-        val aaaaResult = runSingleQuery(cleanDomain, TYPE_AAAA, serverAddr, timeoutMs)
+        val aResult = runSingleQuery(cleanDomain, TYPE_A, serverAddr, timeoutMs, messages)
+        val aaaaResult = runSingleQuery(cleanDomain, TYPE_AAAA, serverAddr, timeoutMs, messages)
         val totalMs = System.currentTimeMillis() - start
 
         if (aResult.isFailure && aaaaResult.isFailure) {
-            return Result.failure(aResult.exceptionOrNull() ?: Exception("DNS 查询失败"))
+            return Result.failure(aResult.exceptionOrNull() ?: Exception(messages.queryFailed))
         }
 
         val sb = StringBuilder()
@@ -76,7 +126,7 @@ object DnsQueryClient {
                     sb.appendLine("  ${rec.value}  (TTL ${rec.ttlSeconds}s)")
                 }
             } else {
-                sb.appendLine("  (无 A 记录)")
+                sb.appendLine("  ${messages.noARecord}")
             }
         } ?: aResult.exceptionOrNull()?.let { err ->
             sb.appendLine("[A] error: ${err.message}")
@@ -91,7 +141,7 @@ object DnsQueryClient {
                     sb.appendLine("  ${rec.value}  (TTL ${rec.ttlSeconds}s)")
                 }
             } else {
-                sb.appendLine("  (无 AAAA 记录)")
+                sb.appendLine("  ${messages.noAaaaRecord}")
             }
         } ?: aaaaResult.exceptionOrNull()?.let { err ->
             sb.appendLine("[AAAA] error: ${err.message}")
@@ -108,10 +158,11 @@ object DnsQueryClient {
         qType: Int,
         serverAddr: InetAddress,
         timeoutMs: Int,
+        messages: DnsQueryMessages,
     ): Result<DnsResponse> {
         return try {
             val txId = Random.nextInt(0, 0xFFFF)
-            val request = buildQueryPacket(txId, domain, qType)
+            val request = buildQueryPacket(txId, domain, qType, messages)
             val start = System.currentTimeMillis()
             DatagramSocket().use { socket ->
                 socket.soTimeout = timeoutMs
@@ -124,6 +175,7 @@ object DnsQueryClient {
                     data = recvBuf.copyOf(recvPacket.length),
                     expectedTxId = txId,
                     durationMs = elapsed,
+                    messages = messages,
                 )
                 Result.success(parsed)
             }
@@ -132,7 +184,12 @@ object DnsQueryClient {
         }
     }
 
-    internal fun buildQueryPacket(txId: Int, domain: String, qType: Int): ByteArray {
+    internal fun buildQueryPacket(
+        txId: Int,
+        domain: String,
+        qType: Int,
+        messages: DnsQueryMessages = DnsQueryMessages.DEFAULT,
+    ): ByteArray {
         val out = ByteArrayOutputStream(64)
         // Header (12 bytes)
         out.write((txId shr 8) and 0xFF)
@@ -148,7 +205,7 @@ object DnsQueryClient {
         // QNAME labels
         for (label in domain.trimEnd('.').split('.')) {
             val bytes = label.toByteArray(Charsets.US_ASCII)
-            require(bytes.size in 1..63) { "DNS label 长度无效：$label" }
+            require(bytes.size in 1..63) { messages.invalidLabel(label) }
             out.write(bytes.size)
             out.write(bytes)
         }
@@ -166,12 +223,13 @@ object DnsQueryClient {
         data: ByteArray,
         expectedTxId: Int? = null,
         durationMs: Long = 0L,
+        messages: DnsQueryMessages = DnsQueryMessages.DEFAULT,
     ): DnsResponse {
-        require(data.size >= 12) { "DNS 响应包过短" }
+        require(data.size >= 12) { messages.packetTooShort }
         val buf = ByteBuffer.wrap(data)
         val txId = buf.short.toInt() and 0xFFFF
         if (expectedTxId != null) {
-            require(txId == expectedTxId) { "DNS 事务 ID 不匹配" }
+            require(txId == expectedTxId) { messages.txMismatch }
         }
         val flags = buf.short.toInt() and 0xFFFF
         val rcode = flags and 0x0F
@@ -183,15 +241,15 @@ object DnsQueryClient {
         var offset = 12
         // Skip questions
         repeat(qdCount) {
-            offset = skipName(data, offset)
+            offset = skipName(data, offset, messages)
             offset += 4 // QTYPE + QCLASS
-            require(offset <= data.size) { "DNS 问题段越界" }
+            require(offset <= data.size) { messages.questionOverflow }
         }
 
         val records = mutableListOf<DnsRecord>()
         repeat(anCount) {
             if (offset >= data.size) return@repeat
-            offset = skipName(data, offset)
+            offset = skipName(data, offset, messages)
             if (offset + 10 > data.size) return@repeat
             val rType = ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
             val ttl = ((data[offset + 4].toLong() and 0xFF) shl 24) or
@@ -223,7 +281,11 @@ object DnsQueryClient {
         )
     }
 
-    private fun skipName(data: ByteArray, startOffset: Int): Int {
+    private fun skipName(
+        data: ByteArray,
+        startOffset: Int,
+        messages: DnsQueryMessages,
+    ): Int {
         var offset = startOffset
         var steps = 0
         while (offset < data.size && steps < 128) {
@@ -231,12 +293,12 @@ object DnsQueryClient {
             val len = data[offset].toInt() and 0xFF
             if (len == 0) return offset + 1
             if ((len and 0xC0) == 0xC0) {
-                require(offset + 1 < data.size) { "DNS 压缩指针越界" }
+                require(offset + 1 < data.size) { messages.pointerOverflow }
                 return offset + 2
             }
             offset += 1 + len
         }
-        throw IllegalArgumentException("DNS 域名解码越界")
+        throw IllegalArgumentException(messages.nameOverflow)
     }
 
     private fun rcodeToName(rcode: Int): String = when (rcode) {
