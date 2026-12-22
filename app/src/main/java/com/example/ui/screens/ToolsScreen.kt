@@ -6,7 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -65,6 +63,7 @@ import com.example.core.IpValidator
 import com.example.core.RootStatus
 import com.example.core.TracerouteIpMode
 import com.example.ui.MainUiState
+import com.example.ui.components.NativeScrollContainer
 import com.example.ui.components.RootStatusBadge
 import com.example.ui.theme.ConsoleBackground
 import com.example.ui.theme.ConsoleText
@@ -102,21 +101,22 @@ fun ToolsScreen(
         }
     }
 
-    LazyColumn(
+    NativeScrollContainer(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             Text(
                 text = stringResource(R.string.tools_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
             )
-        }
 
-        // Root status card
-        item {
+            // Root status card
             ToolCard(
                 icon = Icons.Filled.AdminPanelSettings,
                 title = stringResource(R.string.tools_root_card_title),
@@ -147,10 +147,8 @@ fun ToolsScreen(
                     )
                 }
             }
-        }
 
-        // DHCP recovery card
-        item {
+            // DHCP recovery card
             ToolCard(
                 icon = Icons.Filled.Restore,
                 title = stringResource(R.string.tools_dhcp_card_title),
@@ -187,10 +185,8 @@ fun ToolsScreen(
                     }
                 }
             }
-        }
 
-        // Gateway Connectivity test
-        item {
+            // Gateway Connectivity test
             ToolCard(
                 icon = Icons.Filled.NetworkCheck,
                 title = stringResource(R.string.tools_ping_card_title),
@@ -279,10 +275,8 @@ fun ToolsScreen(
                     }
                 }
             }
-        }
 
-        // nslookup card
-        item {
+            // nslookup card
             ToolCard(
                 icon = Icons.Filled.Dns,
                 title = stringResource(R.string.tools_nslookup_title),
@@ -434,10 +428,8 @@ fun ToolsScreen(
                     }
                 }
             }
-        }
 
-        // traceroute card
-        item {
+            // traceroute card
             ToolCard(
                 icon = Icons.Filled.Timeline,
                 title = stringResource(R.string.tools_traceroute_title),
@@ -599,10 +591,8 @@ fun ToolsScreen(
                     )
                 }
             }
-        }
 
-        // CIDR <-> Subnet mask converter
-        item {
+            // CIDR <-> Subnet mask converter
             ToolCard(
                 icon = Icons.Filled.Tune,
                 title = stringResource(R.string.tools_cidr_card_title),
@@ -643,10 +633,8 @@ fun ToolsScreen(
                     )
                 }
             }
-        }
 
-        // Read-only route table dump
-        item {
+            // Read-only route table dump
             ToolCard(
                 icon = Icons.Filled.Route,
                 title = stringResource(R.string.tools_route_dump_title),
@@ -708,10 +696,8 @@ fun ToolsScreen(
                     }
                 }
             }
-        }
 
-        // Usage notes
-        item {
+            // Usage notes
             ToolCard(
                 icon = Icons.Filled.Info,
                 title = stringResource(R.string.tools_note_title),

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -64,6 +63,7 @@ import com.example.core.RootStatus
 import com.example.data.AppPreferences
 import com.example.data.ThemeMode
 import com.example.ui.MainUiState
+import com.example.ui.components.NativeScrollContainer
 import com.example.ui.theme.StatusSuccess
 
 @Composable
@@ -107,21 +107,22 @@ fun SettingsScreen(
         )
     }
 
-    LazyColumn(
+    NativeScrollContainer(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             Text(
                 text = stringResource(R.string.settings_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
             )
-        }
 
-        // Appearance & theme mode card
-        item {
+            // Appearance & theme mode card
             val themeOptions = listOf(
                 Triple(ThemeMode.SYSTEM, R.string.settings_theme_system, Icons.Filled.BrightnessAuto),
                 Triple(ThemeMode.LIGHT, R.string.settings_theme_light, Icons.Filled.LightMode),
@@ -169,10 +170,8 @@ fun SettingsScreen(
                     }
                 }
             }
-        }
 
-        // Global auto-config master toggle
-        item {
+            // Global auto-config master toggle
             SettingsCard(
                 icon = Icons.Filled.AutoAwesome,
                 title = stringResource(R.string.settings_auto_config_card_title),
@@ -216,10 +215,8 @@ fun SettingsScreen(
                     )
                 }
             }
-        }
 
-        // Customizable notification content card with live preview
-        item {
+            // Customizable notification content card with live preview
             SettingsCard(
                 icon = Icons.Filled.Notifications,
                 title = stringResource(R.string.settings_notify_card_title),
@@ -356,10 +353,8 @@ fun SettingsScreen(
                     )
                 }
             }
-        }
 
-        // Background keep-alive & auto-start guidance card
-        item {
+            // Background keep-alive & auto-start guidance card
             SettingsCard(
                 icon = Icons.Filled.Security,
                 title = stringResource(R.string.tools_bg_card_title),
@@ -489,10 +484,8 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
 
-        // Boot fallback launcher card (service.d)
-        item {
+            // Boot fallback launcher card (service.d)
             SettingsCard(
                 icon = Icons.Filled.RestartAlt,
                 title = stringResource(R.string.tools_boot_card_title),
