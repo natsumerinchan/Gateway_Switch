@@ -494,6 +494,14 @@ object GatewayCommandBuilder {
         lines += "${indent}if [ \"\$DNS_ERR\" -ne 0 ]; then"
         lines += "${indent}  echo \"[WARN] 部分 DNS 规则未能写入，详见上方提示\""
         lines += "${indent}fi"
+        lines += "${indent}# 尝试刷新系统 netd DNS 缓存，减少切换网关/DNS 后命中旧缓存（如污染记录）的情况"
+        lines += "${indent}if command -v ndc >/dev/null 2>&1; then"
+        lines += "${indent}  if [ -n \"\$NETID\" ]; then"
+        lines += "${indent}    ndc resolver flushnet \"\$NETID\" >/dev/null 2>&1 || true"
+        lines += "${indent}  fi"
+        lines += "${indent}  ndc resolver flushdefaultif >/dev/null 2>&1 || true"
+        lines += "${indent}  echo \"[INFO] 已尝试刷新系统 DNS 缓存\""
+        lines += "${indent}fi"
     }
 
     fun buildRestoreDhcpScript(interfaceName: String): Result<String> {
