@@ -12,9 +12,15 @@ import com.example.core.NetworkInspector
 import com.example.core.NotificationDisplayConfig
 import com.example.core.RootShell
 import com.example.core.TracerouteIpMode
+import com.example.core.WebAccessChecker
+import com.example.core.WebCheckFamily
+import com.example.core.WebCheckIpMode
 import com.example.core.WifiAutomationCoordinator
 import com.example.data.ThemeMode
 import kotlinx.coroutines.runBlocking
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -921,6 +927,103 @@ class GatewayCoreTest {
         )
         assertEquals(RootShell.EXIT_CANNOT_EXECUTE, result.exitCode)
         assertFalse(result.stderr.contains("Command timed out"))
+    }
+
+    @Test
+    fun webAccessCheckerParsesUrlsAndHeadersStrictly() {
+        val bare = WebAccessChecker.parseUrl("www.google.com").getOrThrow()
+        assertEquals("https://www.google.com/", bare.normalizedUrl)
+        assertEquals("www.google.com", bare.hostHeader)
+        assertEquals(443, bare.port)
+        assertTrue(bare.isHttps)
+        assertFalse(bare.isIpLiteral)
+
+        val v6 = WebAccessChecker.parseUrl("http://[2001:db8::1]:8080/health?v=1#frag").getOrThrow()
+        assertEquals("2001:db8::1", v6.bareHost)
+        assertEquals("[2001:db8::1]:8080", v6.hostHeader)
+        assertEquals("/health?v=1", v6.requestTarget)
+        assertFalse(v6.isHttps)
+        assertTrue(v6.isIpLiteral)
+
+        assertTrue(WebAccessChecker.parseUrl("").isFailure)
+        assertTrue(WebAccessChecker.parseUrl("ftp://example.com").isFailure)
+        assertTrue(WebAccessChecker.parseUrl("https://bad host.com").isFailure)
+
+        val okHeaders = WebAccessChecker.parseHttpHeaders(
+            "HTTP/1.1 200 OK\r\nServer: gws\r\nContent-Type: text/html\r\n",
+        ).getOrThrow()
+        assertEquals(200, okHeaders.statusCode)
+        assertEquals("OK", okHeaders.statusMessage)
+        assertEquals("gws", okHeaders.serverHeader)
+
+        val redirectHeaders = WebAccessChecker.parseHttpHeaders(
+            "HTTP/1.1 301 Moved Permanently\r\nLocation: https://www.google.com/\r\n",
+        ).getOrThrow()
+        assertEquals(301, redirectHeaders.statusCode)
+        assertEquals("https://www.google.com/", redirectHeaders.locationHeader)
+
+        assertTrue(WebAccessChecker.parseHttpHeaders("").isFailure)
+        assertTrue(WebAccessChecker.parseHttpHeaders("NOT_HTTP").isFailure)
+    }
+
+    @Test
+    fun webAccessCheckerRequiresHttp200OnLoopbackServer() = runBlocking {
+        val checker = WebAccessChecker()
+
+        // 1. 200 OK counts as success
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val port = server.localPort
+            val worker = thread {
+                server.accept().use { sock ->
+                    val input = sock.getInputStream().bufferedReader()
+                    var line = input.readLine()
+                    while (!line.isNullOrEmpty()) {
+                        line = input.readLine()
+                    }
+                    val resp = "HTTP/1.1 200 OK\r\nServer: gws\r\nConnection: close\r\n\r\n"
+                    sock.getOutputStream().write(resp.toByteArray(Charsets.ISO_8859_1))
+                    sock.getOutputStream().flush()
+                }
+            }
+            val result = checker.check("http://127.0.0.1:$port/", WebCheckIpMode.IPV4, timeoutMs = 3000)
+            worker.join(2000)
+            assertTrue(result.overallSuccess)
+            val v4 = result.results.single()
+            assertEquals(WebCheckFamily.IPV4, v4.family)
+            assertEquals(200, v4.statusCode)
+            assertEquals("gws", v4.serverHeader)
+            assertEquals("127.0.0.1", v4.resolvedIp)
+        }
+
+        // 2. 301 redirect is NOT considered success (strict HTTP 200 rule)
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val port = server.localPort
+            val worker = thread {
+                server.accept().use { sock ->
+                    val input = sock.getInputStream().bufferedReader()
+                    var line = input.readLine()
+                    while (!line.isNullOrEmpty()) {
+                        line = input.readLine()
+                    }
+                    val resp = "HTTP/1.1 301 Moved Permanently\r\nLocation: https://www.google.com/\r\nConnection: close\r\n\r\n"
+                    sock.getOutputStream().write(resp.toByteArray(Charsets.ISO_8859_1))
+                    sock.getOutputStream().flush()
+                }
+            }
+            val result = checker.check("http://127.0.0.1:$port/", WebCheckIpMode.IPV4, timeoutMs = 3000)
+            worker.join(2000)
+            assertFalse(result.overallSuccess)
+            val v4 = result.results.single()
+            assertFalse(v4.success)
+            assertEquals(301, v4.statusCode)
+            assertEquals("https://www.google.com/", v4.locationHeader)
+        }
+
+        // 3. Requesting IPv6 against an IPv4 literal reports missing IPv6 cleanly
+        val mismatch = checker.check("http://127.0.0.1:80/", WebCheckIpMode.IPV6, timeoutMs = 2000)
+        assertFalse(mismatch.overallSuccess)
+        assertEquals(WebCheckFamily.IPV6, mismatch.results.single().family)
+        assertTrue(mismatch.results.single().errorMessage.orEmpty().contains("IPv6"))
     }
 }
 

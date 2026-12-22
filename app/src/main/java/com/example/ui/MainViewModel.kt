@@ -27,6 +27,10 @@ import com.example.core.RootShell
 import com.example.core.RootStatus
 import com.example.core.ShellMessages
 import com.example.core.TracerouteIpMode
+import com.example.core.WebAccessChecker
+import com.example.core.WebCheckIpMode
+import com.example.core.WebCheckMessages
+import com.example.core.WebCheckResult
 import com.example.core.WifiAutomationCoordinator
 import com.example.core.WifiAutomationEvent
 import com.example.data.AppDatabase
@@ -77,6 +81,8 @@ data class MainUiState(
     val showDhcpConfirmDialog: Boolean = false,
     val isPinging: Boolean = false,
     val pingResult: PingResult? = null,
+    val isCheckingWebAccess: Boolean = false,
+    val webCheckResult: WebCheckResult? = null,
     val isRunningNslookup: Boolean = false,
     val nslookupResult: DiagnosticResult? = null,
     val isRunningTraceroute: Boolean = false,
@@ -115,6 +121,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val rootShell = RootShell(ShellMessages.fromContext(application))
     private val inspector = NetworkInspector(application, rootShell)
+    private val webChecker = WebAccessChecker(WebCheckMessages.fromContext(application))
 
     private fun str(@StringRes resId: Int, vararg args: Any): String =
         getApplication<Application>().getString(resId, *args)
@@ -151,6 +158,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val showDhcpConfirmDialog: Boolean = false,
         val isPinging: Boolean = false,
         val pingResult: PingResult? = null,
+        val isCheckingWebAccess: Boolean = false,
+        val webCheckResult: WebCheckResult? = null,
         val isRunningNslookup: Boolean = false,
         val nslookupResult: DiagnosticResult? = null,
         val isRunningTraceroute: Boolean = false,
@@ -215,6 +224,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showDhcpConfirmDialog = e.showDhcpConfirmDialog,
             isPinging = e.isPinging,
             pingResult = e.pingResult,
+            isCheckingWebAccess = e.isCheckingWebAccess,
+            webCheckResult = e.webCheckResult,
             isRunningNslookup = e.isRunningNslookup,
             nslookupResult = e.nslookupResult,
             isRunningTraceroute = e.isRunningTraceroute,
@@ -1049,6 +1060,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             ephemeral.update { it.copy(isPinging = false, pingResult = res) }
         }
+    }
+
+    fun runWebAccessCheck(url: String, mode: WebCheckIpMode = WebCheckIpMode.BOTH) {
+        viewModelScope.launch {
+            ephemeral.update { it.copy(isCheckingWebAccess = true, webCheckResult = null) }
+            val dnsSummary = resolveActiveDnsSummary()
+            val res = webChecker.check(
+                rawUrl = url,
+                mode = mode,
+                timeoutMs = WebAccessChecker.DEFAULT_TIMEOUT_MS,
+            ).copy(dnsSummary = dnsSummary)
+            ephemeral.update { it.copy(isCheckingWebAccess = false, webCheckResult = res) }
+        }
+    }
+
+    private fun resolveActiveDnsSummary(): String {
+        val snap = uiState.value.activeSnapshot
+        val lp = runCatching {
+            connectivityManager.activeNetwork?.let { connectivityManager.getLinkProperties(it) }
+        }.getOrNull()
+
+        val servers = buildList {
+            addAll(snap.ipv4DnsServers)
+            addAll(snap.ipv6DnsServers)
+            if (isEmpty() && lp != null) {
+                lp.dnsServers.forEach { addr ->
+                    val host = addr.hostAddress?.substringBefore("%")
+                    if (!host.isNullOrBlank()) add(host)
+                }
+            }
+        }.distinct()
+
+        val parts = mutableListOf<String>()
+        if (servers.isNotEmpty()) {
+            parts.add(servers.joinToString(", "))
+        } else {
+            parts.add(str(R.string.tools_web_check_dns_system_default))
+        }
+        if (snap.activeDnsOverrideNote.isNotBlank()) {
+            parts.add(snap.activeDnsOverrideNote)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && lp?.isPrivateDnsActive == true) {
+            val hostName = lp.privateDnsServerName
+            if (!hostName.isNullOrBlank()) {
+                parts.add(str(R.string.tools_web_check_private_dns_strict, hostName))
+            } else {
+                parts.add(str(R.string.tools_web_check_private_dns_auto))
+            }
+        }
+        return parts.joinToString(" · ")
     }
 
     fun runNslookup(domain: String, dnsServer: String) {

@@ -453,4 +453,41 @@
     <string name="val_action_required">请至少配置一项 IPv4 地址、网关或 DNS 参数</string>
     <string name="val_wifi_ssid_required">启用 Wi-Fi 匹配时，请填写至少一个 Wi-Fi 名称（SSID）</string>
     <string name="val_wifi_ssid_invalid">Wi-Fi 名称包含无效字符或过长：%1$s</string>
+
+    <!-- Web access check -->
+    <string name="tools_web_check_title">网页访问检测</string>
+    <string name="tools_web_check_url_label">检测地址（URL）</string>
+    <string name="tools_web_check_url_hint">https://www.google.com</string>
+    <string name="tools_web_check_mode_label">协议模式</string>
+    <string name="tools_web_check_mode_both">双栈</string>
+    <string name="tools_web_check_mode_ipv4">IPv4</string>
+    <string name="tools_web_check_mode_ipv6">IPv6</string>
+    <string name="tools_web_check_btn">检测访问</string>
+    <string name="tools_web_check_running">正在检测…</string>
+    <string name="tools_web_check_overall_ok">网页访问正常（HTTP 200）</string>
+    <string name="tools_web_check_overall_partial">部分协议可达（请检查下方明细）</string>
+    <string name="tools_web_check_overall_fail">访问失败（未返回 HTTP 200）</string>
+    <string name="tools_web_check_status_ok">200 OK</string>
+    <string name="tools_web_check_status_http">HTTP %1$d</string>
+    <string name="tools_web_check_status_fail">失败</string>
+    <string name="tools_web_check_server_label">Server：%1$s</string>
+    <string name="tools_web_check_location_label">Location：%1$s</string>
+    <string name="tools_web_check_ip_label">解析 IP：%1$s</string>
+    <string name="tools_web_check_dns_label">使用 DNS：%1$s</string>
+    <string name="tools_web_check_dns_system_default">系统默认</string>
+    <string name="tools_web_check_private_dns_strict">私人 DNS：%1$s</string>
+    <string name="tools_web_check_private_dns_auto">私人 DNS：自动</string>
+    <string name="tools_web_check_headers_show">查看响应头</string>
+    <string name="tools_web_check_headers_hide">收起响应头</string>
+    <string name="tools_web_check_note">直接通过 Socket/TLS 发送 HTTP HEAD 请求（超时 5 秒），不依赖 curl/wget；仅状态码 200 判定为成功。</string>
+    <string name="web_err_empty_url">请输入要检测的网址</string>
+    <string name="web_err_invalid_url">网址格式无效（仅支持 http:// 或 https://）</string>
+    <string name="web_err_dns_failed">域名解析失败：%1$s</string>
+    <string name="web_err_no_ipv4">未解析到 IPv4 (A) 地址</string>
+    <string name="web_err_no_ipv6">未解析到 IPv6 (AAAA) 地址</string>
+    <string name="web_err_timeout">连接或读取超时（&gt;5s）</string>
+    <string name="web_err_tls_failed">TLS 握手失败：%1$s</string>
+    <string name="web_err_connect_failed">连接失败：%1$s</string>
+    <string name="web_err_empty_response">服务器未返回 HTTP 响应</string>
+    <string name="web_err_bad_status">无法解析 HTTP 状态行：%1$s</string>
 </resources>

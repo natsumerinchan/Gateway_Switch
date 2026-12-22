@@ -115,3 +115,41 @@ data class PublicIpState(
     val fetchedAt: Long? = null,
 )
 
+enum class WebCheckIpMode(@StringRes val labelRes: Int) {
+    BOTH(R.string.tools_web_check_mode_both),
+    IPV4(R.string.tools_web_check_mode_ipv4),
+    IPV6(R.string.tools_web_check_mode_ipv6),
+}
+
+enum class WebCheckFamily(val label: String) {
+    IPV4("IPv4"),
+    IPV6("IPv6"),
+}
+
+data class WebCheckFamilyResult(
+    val family: WebCheckFamily,
+    val success: Boolean,
+    val statusCode: Int? = null,
+    val statusMessage: String = "",
+    val resolvedIp: String? = null,
+    val serverHeader: String? = null,
+    val locationHeader: String? = null,
+    val durationMs: Long? = null,
+    val errorMessage: String? = null,
+    val rawHeaders: String = "",
+)
+
+data class WebCheckResult(
+    val url: String,
+    val mode: WebCheckIpMode,
+    val results: List<WebCheckFamilyResult>,
+    val dnsSummary: String = "",
+    val checkedAt: Long = System.currentTimeMillis(),
+) {
+    val overallSuccess: Boolean
+        get() = results.isNotEmpty() && results.all { it.success }
+
+    val partialSuccess: Boolean
+        get() = results.any { it.success } && results.any { !it.success }
+}
+

@@ -334,6 +334,7 @@ private fun GatewaySwitchApp(
                                 onRestoreDhcp = viewModel::requestRestoreDhcp,
                                 onPreviewDhcpScript = viewModel::previewDhcpScript,
                                 onPingTest = viewModel::testGatewayConnectivity,
+                                onRunWebAccessCheck = viewModel::runWebAccessCheck,
                                 onRunNslookup = viewModel::runNslookup,
                                 onRunTraceroute = viewModel::runTraceroute,
                                 onDumpRoutes = viewModel::dumpSystemRoutes,
