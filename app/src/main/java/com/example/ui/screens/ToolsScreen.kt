@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Cancel
@@ -440,11 +439,10 @@ fun ToolsScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 80.dp, max = 260.dp),
+                                        .heightIn(min = 80.dp),
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .verticalScroll(rememberScrollState())
                                             .horizontalScroll(rememberScrollState())
                                             .padding(12.dp),
                                     ) {
@@ -596,11 +594,10 @@ fun ToolsScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 100.dp, max = 300.dp),
+                                        .heightIn(min = 100.dp),
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .verticalScroll(rememberScrollState())
                                             .horizontalScroll(rememberScrollState())
                                             .padding(12.dp),
                                     ) {
@@ -715,11 +712,10 @@ fun ToolsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 100.dp, max = 300.dp),
+                            .heightIn(min = 100.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .verticalScroll(rememberScrollState())
                                 .horizontalScroll(rememberScrollState())
                                 .padding(12.dp),
                         ) {
@@ -1020,11 +1016,10 @@ private fun WebAccessCheckToolCard(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 80.dp, max = 280.dp),
+                                    .heightIn(min = 80.dp),
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .verticalScroll(rememberScrollState())
                                         .horizontalScroll(rememberScrollState())
                                         .padding(12.dp),
                                 ) {
