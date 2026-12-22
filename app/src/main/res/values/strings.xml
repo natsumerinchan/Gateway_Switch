@@ -189,7 +189,7 @@
     <string name="tools_bg_autostart_desc">请允许本应用“自启动 / 关联启动 / 完全允许后台行为”，如页面未自动跳转可点击“应用详情”手动进入。</string>
     <string name="tools_bg_autostart_btn">自启设置</string>
     <string name="tools_bg_app_details_btn">应用详情</string>
-    <string name="tools_bg_note">提示：国产定制系统（ColorOS / HyperOS / HarmonyOS / OriginOS 等）除以上开关外，建议在“最近任务”界面将本应用卡片加锁，降低被一键清理的概率。若系统自启动仍被拦截，可同时开启上方 /data/adb/service.d/ 保底脚本，由 Root 框架在开机后拉起后台监听服务。</string>
+    <string name="tools_bg_note">提示：国产定制系统（ColorOS / HyperOS / HarmonyOS / OriginOS 等）除以上开关外，建议在“最近任务”界面将本应用卡片加锁，降低被一键清理的概率。若系统自启动仍被拦截，可同时开启下方 /data/adb/service.d/ 保底脚本，由 Root 框架在开机后拉起后台监听服务。</string>
     <string name="tools_bg_open_settings_failed">无法直接打开对应设置页面，请在系统设置中手动查找</string>
     <string name="tools_bg_notify_denied">未授予通知权限，后台服务仍可运行但状态栏可能不显示通知</string>
 
