@@ -1116,7 +1116,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             ephemeral.update { it.copy(isRunningNslookup = true, nslookupResult = null) }
             val hasRoot = ephemeral.value.rootStatus == RootStatus.GRANTED
-            val res = inspector.runNslookup(domain, dnsServer, hasRoot)
+            val snap = uiState.value.activeSnapshot
+            val preferredDns = snap.ipv4DnsServers.firstOrNull() ?: snap.ipv6DnsServers.firstOrNull()
+            val res = inspector.runNslookup(
+                domain = domain,
+                dnsServer = dnsServer,
+                hasRoot = hasRoot,
+                effectiveDnsSummary = resolveActiveDnsSummary(),
+                preferredDnsServer = preferredDns,
+            )
             ephemeral.update { it.copy(isRunningNslookup = false, nslookupResult = res) }
         }
     }

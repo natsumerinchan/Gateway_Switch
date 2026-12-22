@@ -827,6 +827,8 @@ class NetworkInspector(
         domain: String,
         dnsServer: String,
         hasRoot: Boolean,
+        effectiveDnsSummary: String = "",
+        preferredDnsServer: String? = null,
     ): DiagnosticResult = withContext(Dispatchers.IO) {
         val cleanDomain = domain.trim()
         val cleanServer = dnsServer.trim()
@@ -850,9 +852,11 @@ class NetworkInspector(
             )
         }
 
+        val isHostname = IpValidator.isValidHostname(cleanDomain)
+
         // If a custom DNS server is specified and domain is a hostname, query via pure-Kotlin UDP DNS
         // for structured A/AAAA + TTL + RTT output without relying on BusyBox nslookup availability.
-        if (cleanServer.isNotEmpty() && IpValidator.isValidHostname(cleanDomain)) {
+        if (cleanServer.isNotEmpty() && isHostname) {
             val start = System.currentTimeMillis()
             val queryRes = DnsQueryClient.query(
                 domain = cleanDomain,
@@ -883,9 +887,15 @@ class NetworkInspector(
             )
         }
 
-        // Try shell nslookup / busybox nslookup when available (works for reverse PTR too)
-        if (hasRoot) {
-            val scriptRes = GatewayCommandBuilder.buildNslookupScript(cleanDomain, cleanServer)
+        // Only invoke shell/BusyBox nslookup for reverse PTR (IP) queries where we have an explicit server,
+        // because Android lacks /etc/resolv.conf and BusyBox nslookup otherwise falls back to hardcoded 8.8.8.8.
+        val shellServer = cleanServer.ifEmpty {
+            preferredDnsServer?.trim()?.takeIf {
+                IpValidator.isValidIpv4(it) || IpValidator.isValidIpv6(it)
+            }.orEmpty()
+        }
+        if (hasRoot && !isHostname && shellServer.isNotEmpty()) {
+            val scriptRes = GatewayCommandBuilder.buildNslookupScript(cleanDomain, shellServer)
             if (scriptRes.isSuccess) {
                 val shell = rootShell.execute(scriptRes.getOrThrow(), timeoutSeconds = 12)
                 if (!shell.stdout.contains("NSLOOKUP_MISSING") && (shell.stdout.isNotBlank() || shell.stderr.isNotBlank())) {
@@ -911,7 +921,7 @@ class NetworkInspector(
             }
         }
 
-        // Universal fallback: Android system resolver (respects netd DNS / GWSW_DNS NAT redirection)
+        // Default resolver: Android netd/dnsresolver (follows kernel GWSW_DNS NAT redirection & ndc overrides)
         val start = System.currentTimeMillis()
         try {
             val addrs = InetAddress.getAllByName(cleanDomain)
@@ -921,6 +931,9 @@ class NetworkInspector(
             val noneLabel = context.getString(R.string.value_none)
             val out = buildString {
                 appendLine(context.getString(R.string.diag_system_resolver_header))
+                if (effectiveDnsSummary.isNotBlank()) {
+                    appendLine("DNS:      $effectiveDnsSummary")
+                }
                 appendLine("Query:    $cleanDomain")
                 appendLine("Elapsed:  ${elapsed} ms")
                 appendLine()
