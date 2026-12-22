@@ -10,7 +10,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +72,7 @@ import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
+import com.example.ui.components.NativeScrollContainer
 import com.example.ui.theme.MonoValueStyle
 import com.example.ui.theme.ProfileTagColors
 
@@ -207,16 +206,22 @@ fun ProfileEditorScreen(
                 .imePadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+            NativeScrollContainer(
+                modifier = Modifier.fillMaxSize(),
             ) {
-                // Import current network banner button
-                item {
-                    OutlinedButton(
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 680.dp)
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        // Import current network banner button
+                        OutlinedButton(
                         onClick = {
                             if (!isAutoMode && selectedIfaces.size <= 1) {
                                 iface = currentSnapshot.interfaceName
@@ -250,10 +255,8 @@ fun ProfileEditorScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("${stringResource(R.string.editor_import_current)}（${currentSnapshot.interfaceName}）")
                     }
-                }
 
-                // Validation errors card
-                item {
+                    // Validation errors card
                     AnimatedVisibility(visible = validationErrors.isNotEmpty()) {
                         Card(
                             shape = MaterialTheme.shapes.medium,
@@ -292,10 +295,8 @@ fun ProfileEditorScreen(
                             }
                         }
                     }
-                }
 
-                // Section 1: Basic Info
-                item {
+                    // Section 1: Basic Info
                     EditorSectionCard(title = stringResource(R.string.editor_section_basic)) {
                         OutlinedTextField(
                             value = name,
@@ -432,10 +433,8 @@ fun ProfileEditorScreen(
                             }
                         }
                     }
-                }
 
-                // Section 2: IPv4 Config
-                item {
+                    // Section 2: IPv4 Config
                     EditorSectionCard(title = stringResource(R.string.editor_section_ipv4)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -554,10 +553,8 @@ fun ProfileEditorScreen(
                             }
                         }
                     }
-                }
 
-                // Section 3: IPv6 Config
-                item {
+                    // Section 3: IPv6 Config
                     EditorSectionCard(title = stringResource(R.string.editor_section_ipv6)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -629,10 +626,8 @@ fun ProfileEditorScreen(
                             }
                         }
                     }
-                }
 
-                // Section 4: Wi-Fi SSID Match & Disconnect Auto-DHCP
-                item {
+                    // Section 4: Wi-Fi SSID Match & Disconnect Auto-DHCP
                     EditorSectionCard(title = stringResource(R.string.editor_section_wifi_match)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -763,10 +758,8 @@ fun ProfileEditorScreen(
                             }
                         }
                     }
-                }
 
-                // Bottom Save + Preview buttons
-                item {
+                    // Bottom Save + Preview buttons
                     Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -816,6 +809,7 @@ fun ProfileEditorScreen(
             }
         }
     }
+}
 }
 
 @Composable
