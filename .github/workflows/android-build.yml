@@ -2,9 +2,17 @@ name: Android CI Build
 
 on:
   push:
+    paths-ignore:
+      - 'public/**'
+      - 'README.md'
+      - '.gitgnore'
     branches: [ main, master ]
     tags: [ 'v*' ]
   pull_request:
+    paths-ignore:
+      - 'public/**'
+      - 'README.md'
+      - '.gitgnore'
     branches: [ main, master ]
   workflow_dispatch:
     inputs:
