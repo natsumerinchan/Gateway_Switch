@@ -29,6 +29,7 @@ import com.example.data.AppDatabase
 import com.example.data.AppPreferences
 import com.example.data.ExecutionLogEntity
 import com.example.data.GatewayRepository
+import com.example.data.ThemeMode
 import com.example.service.WifiMonitorService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -93,6 +94,7 @@ data class MainUiState(
     val oemLabel: String = "",
     val autoConfigEnabled: Boolean = true,
     val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
 ) {
     val activeSnapshot: InterfaceSnapshot
         get() = interfaces.firstOrNull { it.interfaceName == selectedInterfaceName }
@@ -157,6 +159,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val oemLabel: String = BackgroundMonitorHelper.detectOemLabel(),
         val autoConfigEnabled: Boolean = true,
         val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
+        val themeMode: ThemeMode = ThemeMode.SYSTEM,
     )
 
     private val ephemeral = MutableStateFlow(
@@ -171,6 +174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             oemLabel = BackgroundMonitorHelper.detectOemLabel(),
             autoConfigEnabled = preferences.autoConfigEnabled,
             notificationDisplayConfig = preferences.notificationDisplayConfig,
+            themeMode = preferences.themeMode,
         ),
     )
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -219,11 +223,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             oemLabel = e.oemLabel,
             autoConfigEnabled = e.autoConfigEnabled,
             notificationDisplayConfig = e.notificationDisplayConfig,
+            themeMode = e.themeMode,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = MainUiState(),
+        initialValue = MainUiState(themeMode = preferences.themeMode),
     )
 
     init {
@@ -369,8 +374,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 oemLabel = BackgroundMonitorHelper.detectOemLabel(),
                 autoConfigEnabled = preferences.autoConfigEnabled,
                 notificationDisplayConfig = preferences.notificationDisplayConfig,
+                themeMode = preferences.themeMode,
             )
         }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        preferences.themeMode = mode
+        ephemeral.update { it.copy(themeMode = mode) }
     }
 
     fun setAutoConfigEnabled(enabled: Boolean) {

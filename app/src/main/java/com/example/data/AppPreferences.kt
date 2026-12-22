@@ -56,6 +56,12 @@ class AppPreferences(context: Context) {
                 .apply()
         }
 
+    var themeMode: ThemeMode
+        get() = ThemeMode.fromStorage(prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.storageValue))
+        set(value) {
+            prefs.edit().putString(KEY_THEME_MODE, value.storageValue).apply()
+        }
+
     companion object {
         private const val PREFS_NAME = "gateway_switch_prefs"
         private const val KEY_AUTO_APPLY_ON_BOOT = "auto_apply_on_boot"
@@ -69,9 +75,22 @@ class AppPreferences(context: Context) {
         private const val KEY_NOTIFY_SHOW_V6_INFO = "notify_show_v6_info"
         private const val KEY_NOTIFY_SHOW_AUTO_PROFILE = "notify_show_auto_profile"
         private const val KEY_NOTIFY_SHOW_UPDATED_TIME = "notify_show_updated_time"
+        private const val KEY_THEME_MODE = "theme_mode"
         const val DEFAULT_DELAY_SECONDS = 15
         const val MIN_DELAY_SECONDS = 5
         const val MAX_DELAY_SECONDS = 120
         val DELAY_OPTIONS = listOf(5, 15, 30, 60)
+    }
+}
+
+enum class ThemeMode(val storageValue: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark"),
+    ;
+
+    companion object {
+        fun fromStorage(raw: String?): ThemeMode =
+            entries.firstOrNull { it.storageValue == raw } ?: SYSTEM
     }
 }

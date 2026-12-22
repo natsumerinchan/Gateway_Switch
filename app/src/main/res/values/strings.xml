@@ -131,6 +131,11 @@
     <!-- Tools -->
     <string name="tools_title">网络工具与诊断</string>
     <string name="settings_title">设置</string>
+    <string name="settings_theme_card_title">外观与主题</string>
+    <string name="settings_theme_card_desc">手动切换浅色、深色或跟随系统主题，修改后立即生效。</string>
+    <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_theme_light">浅色</string>
+    <string name="settings_theme_dark">深色</string>
     <string name="settings_auto_config_card_title">自动配置</string>
     <string name="settings_auto_config_switch_title">启用自动配置</string>
     <string name="settings_auto_config_switch_desc">开启后，连上匹配 Wi-Fi 时自动应用对应方案，断开或切换到未匹配 Wi-Fi 时自动恢复 DHCP；暂停后仍保留实时监测与手动一键切换。</string>

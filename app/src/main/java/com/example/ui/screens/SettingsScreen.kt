@@ -20,10 +20,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
@@ -37,6 +41,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -55,12 +62,14 @@ import com.example.core.MonitorNotificationFormatter
 import com.example.core.NotificationDisplayConfig
 import com.example.core.RootStatus
 import com.example.data.AppPreferences
+import com.example.data.ThemeMode
 import com.example.ui.MainUiState
 import com.example.ui.theme.StatusSuccess
 
 @Composable
 fun SettingsScreen(
     state: MainUiState,
+    onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleAutoConfig: (Boolean) -> Unit,
     onUpdateNotificationDisplayConfig: (NotificationDisplayConfig) -> Unit,
     onToggleBackgroundMonitor: (Boolean) -> Unit,
@@ -109,6 +118,57 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
             )
+        }
+
+        // Appearance & theme mode card
+        item {
+            val themeOptions = listOf(
+                Triple(ThemeMode.SYSTEM, R.string.settings_theme_system, Icons.Filled.BrightnessAuto),
+                Triple(ThemeMode.LIGHT, R.string.settings_theme_light, Icons.Filled.LightMode),
+                Triple(ThemeMode.DARK, R.string.settings_theme_dark, Icons.Filled.DarkMode),
+            )
+            SettingsCard(
+                icon = Icons.Filled.Palette,
+                title = stringResource(R.string.settings_theme_card_title),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_theme_card_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    themeOptions.forEachIndexed { index, (mode, labelRes, icon) ->
+                        val label = stringResource(labelRes)
+                        val selected = state.themeMode == mode
+                        SegmentedButton(
+                            selected = selected,
+                            onClick = { onSelectThemeMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = themeOptions.size,
+                            ),
+                            icon = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            modifier = Modifier.testTag("settings_theme_${mode.storageValue}"),
+                        )
+                    }
+                }
+            }
         }
 
         // Global auto-config master toggle

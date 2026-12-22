@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -63,6 +64,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.BackgroundMonitorHelper
+import com.example.data.ThemeMode
 import com.example.ui.AppTab
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
@@ -86,8 +88,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            GatewaySwitchTheme {
-                val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val darkTheme = when (state.themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            GatewaySwitchTheme(darkTheme = darkTheme) {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
@@ -336,6 +343,7 @@ private fun GatewaySwitchApp(
 
                             AppTab.SETTINGS -> SettingsScreen(
                                 state = state,
+                                onSelectThemeMode = viewModel::setThemeMode,
                                 onToggleAutoConfig = viewModel::setAutoConfigEnabled,
                                 onUpdateNotificationDisplayConfig = viewModel::updateNotificationDisplayConfig,
                                 onToggleBackgroundMonitor = { enabled ->

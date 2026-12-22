@@ -11,6 +11,7 @@ import com.example.core.NetworkInspector
 import com.example.core.NotificationDisplayConfig
 import com.example.core.TracerouteIpMode
 import com.example.core.WifiAutomationCoordinator
+import com.example.data.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -855,6 +856,15 @@ class GatewayCoreTest {
         assertEquals("", parsed["NAT6"])
         assertTrue(parsed["ADDR4:wlan0"].orEmpty().contains("192.168.1.120/24"))
         assertTrue(parsed["ROUTE4:wlan0"].orEmpty().contains("default via 192.168.1.2"))
+    }
+
+    @Test
+    fun themeModeFromStorageHandlesAllValuesAndFallback() {
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStorage("system"))
+        assertEquals(ThemeMode.LIGHT, ThemeMode.fromStorage("light"))
+        assertEquals(ThemeMode.DARK, ThemeMode.fromStorage("dark"))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStorage(null))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStorage("invalid"))
     }
 }
 
