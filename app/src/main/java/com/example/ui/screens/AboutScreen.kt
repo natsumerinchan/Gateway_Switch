@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -215,6 +216,11 @@ fun AboutScreen(
                         icon = Icons.Filled.RestartAlt,
                         title = stringResource(R.string.about_feature_boot_title),
                         desc = stringResource(R.string.about_feature_boot_desc),
+                    )
+                    FeatureHighlightRow(
+                        icon = Icons.Filled.Palette,
+                        title = stringResource(R.string.about_feature_appearance_title),
+                        desc = stringResource(R.string.about_feature_appearance_desc),
                     )
                     FeatureHighlightRow(
                         icon = Icons.Filled.History,

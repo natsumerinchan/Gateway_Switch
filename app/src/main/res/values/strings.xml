@@ -237,9 +237,11 @@
     <string name="about_feature_switch_title">多网卡与方案一键切换</string>
     <string name="about_feature_switch_desc">支持 auto 共用模式及多网卡勾选，兼容任意网卡命名，严格校验所有输入防止命令注入。</string>
     <string name="about_feature_inspect_title">内核态观测与双栈诊断</string>
-    <string name="about_feature_inspect_desc">实时读取内核路由与全部 IPv6 地址（公网、临时、ULA、链路本地），内置 ping / nslookup / traceroute / 路由表查看。</string>
+    <string name="about_feature_inspect_desc">实时读取内核路由与全部 IPv6 地址（公网、临时、ULA、链路本地），内置原生双栈网页访问检测（HTTP 200 及当前 DNS 显示）、ping / nslookup / traceroute 与路由表查看。</string>
     <string name="about_feature_boot_title">后台自动切换与保底自启</string>
     <string name="about_feature_boot_desc">连上匹配 Wi-Fi 后自动应用方案、断连恢复 DHCP，并支持写入 Magisk / KernelSU / APatch service.d 保底脚本开机拉起应用后台。</string>
+    <string name="about_feature_appearance_title">外观主题与通知定制</string>
+    <string name="about_feature_appearance_desc">支持手动切换浅色、深色或跟随系统主题，通知栏展示项可自由定制并实时预览。</string>
     <string name="about_feature_logs_title">完整执行审计</string>
     <string name="about_feature_logs_desc">本地记录每次切换与重置的脚本、输出、退出码与耗时，界面内容均可长按自由复制。</string>
     <string name="about_repo_title">开源项目地址</string>

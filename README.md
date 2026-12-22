@@ -1,6 +1,6 @@
 # ![](app/src/main/res/mipmap-hdpi/ic_launcher.png) 网关切换器 (Gateway Switch)
 
-一个基于 **Kotlin + Jetpack Compose + Material 3** 的 Android Root 局域网网关切换工具。支持一键切换指定网卡（支持 `auto` 自动模式、多网卡勾选及任意网卡名）的 IPv4 地址、IPv4 网关、IPv4 DNS 以及 IPv6 网关、IPv6 DNS；支持 **Wi-Fi 名称（SSID）匹配自动应用、断连自动恢复 DHCP、后台常驻监测、通知栏内容自定义、开机保底拉起脚本**，并内置执行日志审计与常用网络诊断工具。
+一个基于 **Kotlin + Jetpack Compose + Material 3** 的 Android Root 局域网网关切换工具。支持一键切换指定网卡（支持 `auto` 自动模式、多网卡勾选及任意网卡名）的 IPv4 地址、IPv4 网关、IPv4 DNS 以及 IPv6 网关、IPv6 DNS；支持 **Wi-Fi 名称（SSID）匹配自动应用、断连自动恢复 DHCP、后台常驻监测、通知栏内容自定义、开机保底拉起脚本、主题模式手动切换**，并内置执行日志审计与常用网络诊断工具（含纯原生双栈网页访问检测）。
 
 ![](public/assets/aistudio/IMG_20261222_095206.jpg)
 
@@ -33,11 +33,13 @@
 - **一键恢复 DHCP** 与脚本预览。
 - **子网掩码 / CIDR 双向换算**。
 - **网关连通性检测**：支持对 IPv4 / IPv6 网关及公共 DNS 执行 `ping` / `ping6` 延迟测试（兼容 `fe80::` 链路本地地址自动绑定接口作用域）。
+- **网页访问检测**：纯 Kotlin Socket/TLS 发送 HTTP `HEAD` 请求（5 秒超时，**不依赖 `curl`/`wget` 或 Root 权限**），支持 **双栈 / IPv4 / IPv6** 模式并强制按协议族连接；严格以 HTTP `200` 判定成功，直观展示整体结论（网页访问正常 / 部分协议可达 / 访问失败）、**本次检测实际使用的 DNS**（含 `GWSW_DNS` NAT 重定向与 Android 私人 DNS/DoT 状态）、各协议解析 IP、耗时、状态徽章、`Server`/`Location` 信息，并支持展开查看或一键复制完整响应头。
 - **DNS 解析测试 (`nslookup`)**：支持留空走系统默认解析（遵循策略/NAT DNS 重定向），或指定任意 IPv4/IPv6 DNS 服务器直接发起 UDP DNS（A / AAAA、TTL、耗时）查询，兼容缺少 `nslookup` 命令的设备。
 - **路由追踪 (`traceroute`)**：支持 IPv4 / IPv6 / 自动模式与 8 / 15 / 25 跳配置，优先调用系统或 BusyBox 的 `traceroute`/`traceroute6`，缺失时自动回退为 `ping`/`ping6` 递增 TTL 探测，并标明当前探测使用的路由表范围（Root `main` 表 / 普通权限 APP 表）。
 - **只读路由表查看**：导出 `ip rule`、IPv4/IPv6 路由表、`ip addr` 与 `GWSW_DNS` NAT 规则。
 
 ### 设置
+- **外观与主题**：支持手动切换「跟随系统 / 浅色 / 深色」主题模式，修改后立即生效并持久化保存。
 - **自动配置总开关**：可随时开启或暂停 Wi-Fi 匹配自动应用与断连自动恢复 DHCP；暂停后仍保留实时监测、状态栏显示与手动一键切换，重新开启后会立即重新检测并匹配应用。
 - **通知栏显示内容自定义**：内置实时预览，可自由勾选后台常驻通知中展示的内容（展开通知通过 `BigTextStyle` 显示多行详情，修改后立即刷新生效）：
   - 自动配置状态与当前方案
@@ -126,21 +128,23 @@ app/src/main/java/com/example/
 │   ├── MonitorNotificationFormatter.kt # 后台常驻通知栏摘要与展开详情格式化
 │   ├── NetworkInspector.kt            # 系统 LinkProperties、内核实时路由/DNS、SSID 与公网 IP 检测
 │   ├── NetworkModels.kt               # 数据模型定义
-│   ├── RootShell.kt                   # su 进程执行封装（超时与并发流读取）
+│   ├── RootShell.kt                   # su 进程执行封装（区分启动失败与超时，保留超时前部分输出）
+│   ├── WebAccessChecker.kt            # 纯 Socket/TLS 双栈 HTTP HEAD 网页访问检测器（无需 curl/wget）
 │   └── WifiAutomationCoordinator.kt   # Wi-Fi 匹配、优先级选择、内核态校验与自动恢复协调器
 ├── data/
 │   ├── AppDatabase.kt                 # Room 数据库
-│   ├── AppPreferences.kt              # 自动配置开关、通知显示选项、后台监听与保底脚本偏好
+│   ├── AppPreferences.kt              # 主题模式、自动配置开关、通知显示选项、后台监听与保底脚本偏好
 │   ├── Daos.kt / Entities.kt          # 方案与执行日志表
 │   └── GatewayRepository.kt           # 数据仓库层
 ├── service/
 │   ├── BootCompletedReceiver.kt       # 系统开机广播拉起后台监测服务
 │   └── WifiMonitorService.kt          # 后台常驻 Wi-Fi 监测前台服务与自定义通知栏
 └── ui/
-    ├── MainViewModel.kt               # 状态管理与 Root/脚本/偏好编排
-    ├── components/                    # 通用组件、拓扑动画、脚本预览弹窗
+    ├── MainViewModel.kt               # 状态管理与 Root/脚本/诊断/偏好编排
+    ├── components/                    # 通用组件、原生滚动容器（兼容长截屏）、拓扑动画、脚本预览弹窗
     ├── screens/                       # 切换面板、方案编辑器、日志、工具、设置、关于页
-    └── theme/                         # Material 3 主题、字体与配色
+    └── theme/                         # Material 3 浅色/深色主题、字体与配色
+app/src/main/res/values/strings.xml    # 统一管理的界面与提示文案资源（便于后续国际化）
 ```
 
 ---
