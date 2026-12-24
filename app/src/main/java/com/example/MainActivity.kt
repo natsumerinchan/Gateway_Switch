@@ -28,12 +28,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -171,13 +169,6 @@ private val NAV_DESTINATIONS = listOf(
         selectedIcon = Icons.Filled.Settings,
         unselectedIcon = Icons.Outlined.Settings,
         testTag = "nav_settings",
-    ),
-    NavDestination(
-        tab = AppTab.ABOUT,
-        labelRes = R.string.nav_about,
-        selectedIcon = Icons.Filled.Info,
-        unselectedIcon = Icons.Outlined.Info,
-        testTag = "nav_about",
     ),
 )
 
@@ -342,54 +333,59 @@ private fun GatewaySwitchApp(
                                 modifier = contentModifier,
                             )
 
-                            AppTab.SETTINGS -> SettingsScreen(
-                                state = state,
-                                onSelectThemeMode = viewModel::setThemeMode,
-                                onToggleAutoConfig = viewModel::setAutoConfigEnabled,
-                                onUpdateNotificationDisplayConfig = viewModel::updateNotificationDisplayConfig,
-                                onToggleBackgroundMonitor = { enabled ->
-                                    if (enabled &&
-                                        BackgroundMonitorHelper.isNotificationPermissionRequired() &&
-                                        !BackgroundMonitorHelper.hasNotificationPermission(context)
-                                    ) {
-                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                    viewModel.setBackgroundWifiMonitorEnabled(enabled)
-                                },
-                                onRequestBatteryOptimization = {
-                                    openSettingsOrNotify(BackgroundMonitorHelper.createBatteryOptimizationIntents(context))
-                                },
-                                onRequestNotificationPermission = {
-                                    if (BackgroundMonitorHelper.isNotificationPermissionRequired() &&
-                                        !BackgroundMonitorHelper.hasNotificationPermission(context)
-                                    ) {
-                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        openSettingsOrNotify(
-                                            listOf(
-                                                BackgroundMonitorHelper.createNotificationSettingsIntent(context),
-                                                BackgroundMonitorHelper.createAppDetailsIntent(context),
-                                            ),
-                                        )
-                                    }
-                                },
-                                onOpenAutoStartSettings = {
-                                    openSettingsOrNotify(BackgroundMonitorHelper.createAutoStartIntents(context))
-                                },
-                                onOpenAppDetails = {
-                                    openSettingsOrNotify(listOf(BackgroundMonitorHelper.createAppDetailsIntent(context)))
-                                },
-                                onToggleAutoApplyOnBoot = viewModel::setAutoApplyOnBoot,
-                                onSelectBootDelay = viewModel::setBootDelaySeconds,
-                                onPreviewBootScript = viewModel::previewBootScript,
-                                onViewBootLog = viewModel::viewBootLog,
-                                modifier = contentModifier,
-                            )
-
-                            AppTab.ABOUT -> AboutScreen(
-                                onCopyText = onCopyText,
-                                modifier = contentModifier,
-                            )
+                            AppTab.SETTINGS -> {
+                                if (state.showAboutSubpage) {
+                                    AboutScreen(
+                                        onBack = viewModel::closeAbout,
+                                        modifier = contentModifier,
+                                    )
+                                } else {
+                                    SettingsScreen(
+                                        state = state,
+                                        onSelectThemeMode = viewModel::setThemeMode,
+                                        onToggleAutoConfig = viewModel::setAutoConfigEnabled,
+                                        onUpdateNotificationDisplayConfig = viewModel::updateNotificationDisplayConfig,
+                                        onToggleBackgroundMonitor = { enabled ->
+                                            if (enabled &&
+                                                BackgroundMonitorHelper.isNotificationPermissionRequired() &&
+                                                !BackgroundMonitorHelper.hasNotificationPermission(context)
+                                            ) {
+                                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                            viewModel.setBackgroundWifiMonitorEnabled(enabled)
+                                        },
+                                        onRequestBatteryOptimization = {
+                                            openSettingsOrNotify(BackgroundMonitorHelper.createBatteryOptimizationIntents(context))
+                                        },
+                                        onRequestNotificationPermission = {
+                                            if (BackgroundMonitorHelper.isNotificationPermissionRequired() &&
+                                                !BackgroundMonitorHelper.hasNotificationPermission(context)
+                                            ) {
+                                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            } else {
+                                                openSettingsOrNotify(
+                                                    listOf(
+                                                        BackgroundMonitorHelper.createNotificationSettingsIntent(context),
+                                                        BackgroundMonitorHelper.createAppDetailsIntent(context),
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        onOpenAutoStartSettings = {
+                                            openSettingsOrNotify(BackgroundMonitorHelper.createAutoStartIntents(context))
+                                        },
+                                        onOpenAppDetails = {
+                                            openSettingsOrNotify(listOf(BackgroundMonitorHelper.createAppDetailsIntent(context)))
+                                        },
+                                        onToggleAutoApplyOnBoot = viewModel::setAutoApplyOnBoot,
+                                        onSelectBootDelay = viewModel::setBootDelaySeconds,
+                                        onPreviewBootScript = viewModel::previewBootScript,
+                                        onViewBootLog = viewModel::viewBootLog,
+                                        onOpenAbout = viewModel::openAbout,
+                                        modifier = contentModifier,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

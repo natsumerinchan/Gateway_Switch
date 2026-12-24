@@ -248,13 +248,21 @@
     <string name="about_feature_appearance_desc">支持手动切换浅色、深色或跟随系统主题，通知栏展示项可自由定制并实时预览。</string>
     <string name="about_feature_logs_title">完整执行审计</string>
     <string name="about_feature_logs_desc">本地记录每次切换与重置的脚本、输出、退出码与耗时，界面内容均可长按自由复制。</string>
-    <string name="about_repo_title">开源项目地址</string>
+    <string name="about_repo_title">开源仓库</string>
     <string name="about_repo_desc">欢迎前往 GitHub 查看源码、提交 Issue 或参与改进。</string>
-    <string name="about_open_github">访问仓库</string>
-    <string name="about_copy_link">复制链接</string>
+    <string name="about_open_github">访问 GitHub 仓库</string>
     <string name="about_open_browser_failed">未找到可用的浏览器应用</string>
     <string name="about_license_title">开源许可证 (MIT)</string>
     <string name="about_license_summary">本项目遵循 MIT 许可证开源，在保留版权声明与许可声明的前提下，可自由使用、复制、修改与分发。</string>
+    <string name="about_developer_title">开发者</string>
+    <string name="about_contributors_title">贡献者</string>
+    <string name="about_contributors_commits_badge">main · %1$d 次提交</string>
+    <string name="about_contributor_commits">%1$d 次提交</string>
+    <string name="about_open_contributors">查看贡献者页面</string>
+    <string name="about_open_profile_desc">打开 %1$s 的 GitHub 主页</string>
+    <string name="about_avatar_desc">%1$s 的头像</string>
+    <string name="settings_about_entry_title">关于</string>
+    <string name="settings_about_entry_desc">%1$s · %2$s · MIT 许可证</string>
     <string name="about_tech_footer">Kotlin · Jetpack Compose · Material 3 · Room</string>
 
     <!-- Common / Switchboard extra -->

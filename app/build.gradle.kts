@@ -25,6 +25,70 @@ val gitCommitCount: Int = gitOutput("rev-list", "--count", "HEAD")
   ?.toIntOrNull()
   ?.takeIf { it > 0 } ?: 1
 
+val mainBranchRef: String? = listOf("main", "origin/main", "master", "origin/master", "HEAD")
+  .firstOrNull { ref -> gitOutput("rev-list", "--count", ref)?.toIntOrNull()?.let { it > 0 } == true }
+
+val gitMainBranchCommitCount: Int = mainBranchRef
+  ?.let { ref -> gitOutput("rev-list", "--count", ref)?.toIntOrNull()?.takeIf { it > 0 } }
+  ?: 51
+
+val contributorLogins: Map<String, String> = mainBranchRef
+  ?.let { ref ->
+    val noreplyRegex = Regex("""^(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com$""", RegexOption.IGNORE_CASE)
+    val found = mutableMapOf<String, String>()
+    gitOutput("log", "--format=%aN%x09%aE", ref)
+      ?.lineSequence()
+      ?.forEach { line ->
+        val tabIdx = line.indexOf('\t')
+        if (tabIdx <= 0) return@forEach
+        val name = line.substring(0, tabIdx).trim()
+        val email = line.substring(tabIdx + 1).trim()
+        if (name.isEmpty() || found.containsKey(name)) return@forEach
+        val login = noreplyRegex.matchEntire(email)?.groupValues?.get(1)
+          ?: if (name.equals("Celica Sylphil", ignoreCase = true) || name.equals("natsumerinchan", ignoreCase = true)) {
+            "natsumerinchan"
+          } else {
+            null
+          }
+        if (login != null) found[name] = login
+      }
+    found
+  }
+  ?: emptyMap()
+
+val gitContributorsRaw: List<Triple<String, Int, String>> = mainBranchRef
+  ?.let { ref ->
+    gitOutput("shortlog", "-sn", ref)
+      ?.lineSequence()
+      ?.mapNotNull { line ->
+        val match = Regex("""^\s*(\d+)\s+(.+?)\s*$""").matchEntire(line) ?: return@mapNotNull null
+        val count = match.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+        val name = match.groupValues[2].trim()
+        if (name.isEmpty()) return@mapNotNull null
+        val login = contributorLogins[name]
+          ?: if (name.equals("Celica Sylphil", ignoreCase = true) || name.equals("natsumerinchan", ignoreCase = true)) {
+            "natsumerinchan"
+          } else {
+            ""
+          }
+        Triple(name, count, login)
+      }
+      ?.toList()
+  }
+  ?.takeIf { it.isNotEmpty() }
+  ?: listOf(Triple("Celica Sylphil", gitMainBranchCommitCount, "natsumerinchan"))
+
+val contributorsBuildConfigLiteral: String = gitContributorsRaw
+  .joinToString("\n") { (name, count, login) ->
+    val safeName = name.replace("\t", " ").replace("\n", " ").replace("\r", " ")
+    val safeLogin = login.replace("\t", "").replace("\n", "").replace("\r", "")
+    "$safeName\t$count\t$safeLogin"
+  }
+  .replace("\\", "\\\\")
+  .replace("\"", "\\\"")
+  .replace("\t", "\\t")
+  .replace("\n", "\\n")
+
 val gitExactTag: String? = gitOutput("describe", "--tags", "--exact-match", "HEAD")
 val gitLatestTag: String? = gitExactTag ?: gitOutput("describe", "--tags", "--abbrev=0", "HEAD")
 val gitShortHash: String? = gitOutput("rev-parse", "--short=7", "HEAD")
@@ -47,6 +111,8 @@ android {
     targetSdk = 37
     versionCode = gitCommitCount
     versionName = computedVersionName
+    buildConfigField("int", "MAIN_BRANCH_COMMIT_COUNT", "$gitMainBranchCommitCount")
+    buildConfigField("String", "BUILD_CONTRIBUTORS", "\"$contributorsBuildConfigLiteral\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

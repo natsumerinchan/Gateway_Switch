@@ -56,7 +56,6 @@ enum class AppTab {
     LOGS,
     TOOLS,
     SETTINGS,
-    ABOUT,
 }
 
 data class ScriptPreviewState(
@@ -105,6 +104,7 @@ data class MainUiState(
     val autoConfigEnabled: Boolean = true,
     val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val showAboutSubpage: Boolean = false,
 ) {
     val activeSnapshot: InterfaceSnapshot
         get() = interfaces.firstOrNull { it.interfaceName == selectedInterfaceName }
@@ -182,6 +182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val autoConfigEnabled: Boolean = true,
         val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
         val themeMode: ThemeMode = ThemeMode.SYSTEM,
+        val showAboutSubpage: Boolean = false,
     )
 
     private val ephemeral = MutableStateFlow(
@@ -248,6 +249,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoConfigEnabled = e.autoConfigEnabled,
             notificationDisplayConfig = e.notificationDisplayConfig,
             themeMode = e.themeMode,
+            showAboutSubpage = e.showAboutSubpage,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -453,7 +455,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: AppTab) {
-        ephemeral.update { it.copy(currentTab = tab) }
+        ephemeral.update { it.copy(currentTab = tab, showAboutSubpage = false) }
+    }
+
+    fun openAbout() {
+        ephemeral.update { it.copy(currentTab = AppTab.SETTINGS, showAboutSubpage = true) }
+    }
+
+    fun closeAbout() {
+        ephemeral.update { it.copy(showAboutSubpage = false) }
     }
 
     fun setAutoApplyOnBoot(enabled: Boolean) {
