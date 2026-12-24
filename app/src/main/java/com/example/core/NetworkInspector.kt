@@ -559,6 +559,18 @@ class NetworkInspector(
                 lower.startsWith("swlan")
         }
 
+        internal fun isLikelyWiredInterface(name: String): Boolean {
+            val lower = name.trim().lowercase()
+            return lower.startsWith("eth") ||
+                lower.startsWith("enp") ||
+                lower.startsWith("enx") ||
+                lower.startsWith("ens") ||
+                lower.startsWith("eno") ||
+                lower.startsWith("usb") ||
+                lower.startsWith("rndis") ||
+                lower.startsWith("lan")
+        }
+
         internal fun cleanWifiSsid(raw: String?): String? {
             if (raw == null) return null
             var cleaned = raw.trim()

@@ -35,22 +35,30 @@ class AppPreferences(context: Context) {
         }
 
     var notificationDisplayConfig: NotificationDisplayConfig
-        get() = NotificationDisplayConfig(
-            showWifiSsid = prefs.getBoolean(KEY_NOTIFY_SHOW_SSID, true),
-            showInterfaceAndIp = prefs.getBoolean(KEY_NOTIFY_SHOW_IFACE_IP, true),
-            showIpv4Gateway = prefs.getBoolean(KEY_NOTIFY_SHOW_V4_GW, true),
-            showIpv4Dns = prefs.getBoolean(KEY_NOTIFY_SHOW_V4_DNS, true),
-            showIpv6Info = prefs.getBoolean(KEY_NOTIFY_SHOW_V6_INFO, false),
-            showAutoConfigAndProfile = prefs.getBoolean(KEY_NOTIFY_SHOW_AUTO_PROFILE, true),
-            showUpdatedTime = prefs.getBoolean(KEY_NOTIFY_SHOW_UPDATED_TIME, false),
-        )
+        get() {
+            val legacyIfaceIp = prefs.getBoolean(KEY_NOTIFY_SHOW_IFACE_IP, true)
+            val legacyV6Info = prefs.getBoolean(KEY_NOTIFY_SHOW_V6_INFO, false)
+            return NotificationDisplayConfig(
+                showWifiSsid = prefs.getBoolean(KEY_NOTIFY_SHOW_SSID, true),
+                showInterfaceName = prefs.getBoolean(KEY_NOTIFY_SHOW_IFACE_NAME, legacyIfaceIp),
+                showIpv4Address = prefs.getBoolean(KEY_NOTIFY_SHOW_V4_ADDR, legacyIfaceIp),
+                showIpv4Gateway = prefs.getBoolean(KEY_NOTIFY_SHOW_V4_GW, true),
+                showIpv4Dns = prefs.getBoolean(KEY_NOTIFY_SHOW_V4_DNS, true),
+                showIpv6Gateway = prefs.getBoolean(KEY_NOTIFY_SHOW_V6_GW, legacyV6Info),
+                showIpv6Dns = prefs.getBoolean(KEY_NOTIFY_SHOW_V6_DNS, legacyV6Info),
+                showAutoConfigAndProfile = prefs.getBoolean(KEY_NOTIFY_SHOW_AUTO_PROFILE, true),
+                showUpdatedTime = prefs.getBoolean(KEY_NOTIFY_SHOW_UPDATED_TIME, false),
+            )
+        }
         set(value) {
             prefs.edit()
                 .putBoolean(KEY_NOTIFY_SHOW_SSID, value.showWifiSsid)
-                .putBoolean(KEY_NOTIFY_SHOW_IFACE_IP, value.showInterfaceAndIp)
+                .putBoolean(KEY_NOTIFY_SHOW_IFACE_NAME, value.showInterfaceName)
+                .putBoolean(KEY_NOTIFY_SHOW_V4_ADDR, value.showIpv4Address)
                 .putBoolean(KEY_NOTIFY_SHOW_V4_GW, value.showIpv4Gateway)
                 .putBoolean(KEY_NOTIFY_SHOW_V4_DNS, value.showIpv4Dns)
-                .putBoolean(KEY_NOTIFY_SHOW_V6_INFO, value.showIpv6Info)
+                .putBoolean(KEY_NOTIFY_SHOW_V6_GW, value.showIpv6Gateway)
+                .putBoolean(KEY_NOTIFY_SHOW_V6_DNS, value.showIpv6Dns)
                 .putBoolean(KEY_NOTIFY_SHOW_AUTO_PROFILE, value.showAutoConfigAndProfile)
                 .putBoolean(KEY_NOTIFY_SHOW_UPDATED_TIME, value.showUpdatedTime)
                 .apply()
@@ -70,9 +78,13 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTO_CONFIG_ENABLED = "auto_config_enabled"
         private const val KEY_NOTIFY_SHOW_SSID = "notify_show_ssid"
         private const val KEY_NOTIFY_SHOW_IFACE_IP = "notify_show_iface_ip"
+        private const val KEY_NOTIFY_SHOW_IFACE_NAME = "notify_show_iface_name"
+        private const val KEY_NOTIFY_SHOW_V4_ADDR = "notify_show_v4_addr"
         private const val KEY_NOTIFY_SHOW_V4_GW = "notify_show_v4_gw"
         private const val KEY_NOTIFY_SHOW_V4_DNS = "notify_show_v4_dns"
         private const val KEY_NOTIFY_SHOW_V6_INFO = "notify_show_v6_info"
+        private const val KEY_NOTIFY_SHOW_V6_GW = "notify_show_v6_gw"
+        private const val KEY_NOTIFY_SHOW_V6_DNS = "notify_show_v6_dns"
         private const val KEY_NOTIFY_SHOW_AUTO_PROFILE = "notify_show_auto_profile"
         private const val KEY_NOTIFY_SHOW_UPDATED_TIME = "notify_show_updated_time"
         private const val KEY_THEME_MODE = "theme_mode"

@@ -651,8 +651,8 @@ class GatewayCoreTest {
         wifiConnected = { "Wi-Fi：$it" },
         wifiDisconnectedDetail = "Wi-Fi：未连接",
         wifiDisconnectedShort = "未连 Wi-Fi",
-        ifaceIp = { "网卡：$it" },
-        ifaceNoIpv4 = { "网卡：$it（暂无 IPv4）" },
+        ifaceName = { "网卡：$it" },
+        ipv4Addr = { "IPv4 地址：$it" },
         ipv4Gw = { "IPv4 网关：$it" },
         ipv4GwShort = { "GW $it" },
         ipv4Dns = { "IPv4 DNS：$it" },
@@ -679,10 +679,12 @@ class GatewayCoreTest {
         val full = MonitorNotificationFormatter.format(
             config = NotificationDisplayConfig(
                 showWifiSsid = true,
-                showInterfaceAndIp = true,
+                showInterfaceName = true,
+                showIpv4Address = true,
                 showIpv4Gateway = true,
                 showIpv4Dns = true,
-                showIpv6Info = true,
+                showIpv6Gateway = true,
+                showIpv6Dns = true,
                 showAutoConfigAndProfile = true,
                 showUpdatedTime = true,
             ),
@@ -698,7 +700,7 @@ class GatewayCoreTest {
         assertTrue(full.summaryText.contains("Home_5G"))
         assertTrue(full.expandedText.contains("当前方案：旁路由 OpenWrt"))
         assertTrue(full.expandedText.contains("Wi-Fi：Home_5G"))
-        assertTrue(full.expandedText.contains("网卡：wlan0 · 192.168.1.120/24"))
+        assertTrue(full.expandedText.contains("网卡：wlan0\nIPv4 地址：192.168.1.120/24"))
         assertTrue(full.expandedText.contains("IPv4 网关：192.168.1.2"))
         assertTrue(full.expandedText.contains("IPv4 DNS：192.168.1.2, 223.5.5.5"))
         assertTrue(full.expandedText.contains("IPv6 网关：fe80::2"))
@@ -708,10 +710,12 @@ class GatewayCoreTest {
         val paused = MonitorNotificationFormatter.format(
             config = NotificationDisplayConfig(
                 showWifiSsid = true,
-                showInterfaceAndIp = false,
+                showInterfaceName = false,
+                showIpv4Address = false,
                 showIpv4Gateway = false,
                 showIpv4Dns = false,
-                showIpv6Info = false,
+                showIpv6Gateway = false,
+                showIpv6Dns = false,
                 showAutoConfigAndProfile = true,
                 showUpdatedTime = false,
             ),
@@ -729,10 +733,12 @@ class GatewayCoreTest {
         val noRoot = MonitorNotificationFormatter.format(
             config = NotificationDisplayConfig(
                 showWifiSsid = false,
-                showInterfaceAndIp = false,
+                showInterfaceName = false,
+                showIpv4Address = false,
                 showIpv4Gateway = false,
                 showIpv4Dns = false,
-                showIpv6Info = false,
+                showIpv6Gateway = false,
+                showIpv6Dns = false,
                 showAutoConfigAndProfile = false,
                 showUpdatedTime = false,
             ),
@@ -750,10 +756,12 @@ class GatewayCoreTest {
         val emptyFallback = MonitorNotificationFormatter.format(
             config = NotificationDisplayConfig(
                 showWifiSsid = false,
-                showInterfaceAndIp = false,
+                showInterfaceName = false,
+                showIpv4Address = false,
                 showIpv4Gateway = false,
                 showIpv4Dns = false,
-                showIpv6Info = false,
+                showIpv6Gateway = false,
+                showIpv6Dns = false,
                 showAutoConfigAndProfile = false,
                 showUpdatedTime = false,
             ),
@@ -767,6 +775,91 @@ class GatewayCoreTest {
         )
         assertEquals("自动配置已暂停", emptyFallback.summaryText)
         assertEquals("自动配置已暂停", emptyFallback.expandedText)
+
+        val ethernetSnap = InterfaceSnapshot(
+            interfaceName = "eth0",
+            isUp = true,
+            isDefaultActive = true,
+            ipv4Address = "192.168.1.4",
+            ipv4Prefix = 24,
+            ipv4Gateway = "192.168.1.1",
+            ipv4DnsServers = listOf("192.168.1.1"),
+            ipv6Gateway = "fe80::1",
+            ipv6DnsServers = listOf("fe80::1%eth0"),
+        )
+        val ethernetConnected = MonitorNotificationFormatter.format(
+            config = NotificationDisplayConfig(
+                showWifiSsid = true,
+                showInterfaceName = true,
+                showIpv4Address = true,
+                showIpv4Gateway = true,
+                showIpv4Dns = true,
+                showIpv6Gateway = true,
+                showIpv6Dns = true,
+                showAutoConfigAndProfile = true,
+                showUpdatedTime = false,
+            ),
+            hasRoot = true,
+            autoConfigEnabled = true,
+            currentWifiSsid = null,
+            snapshot = ethernetSnap,
+            activeProfileName = null,
+            updatedAtMillis = null,
+            strings = strings,
+        )
+        assertFalse(ethernetConnected.expandedText.contains("Wi-Fi：未连接"))
+        assertFalse(ethernetConnected.summaryText.contains("未连 Wi-Fi"))
+        assertTrue(ethernetConnected.expandedText.contains("网卡：eth0\nIPv4 地址：192.168.1.4/24"))
+        assertTrue(ethernetConnected.expandedText.contains("IPv4 网关：192.168.1.1"))
+
+        val splitToggles = MonitorNotificationFormatter.format(
+            config = NotificationDisplayConfig(
+                showWifiSsid = false,
+                showInterfaceName = false,
+                showIpv4Address = true,
+                showIpv4Gateway = false,
+                showIpv4Dns = false,
+                showIpv6Gateway = true,
+                showIpv6Dns = false,
+                showAutoConfigAndProfile = false,
+                showUpdatedTime = false,
+            ),
+            hasRoot = true,
+            autoConfigEnabled = true,
+            currentWifiSsid = null,
+            snapshot = ethernetSnap,
+            activeProfileName = null,
+            updatedAtMillis = null,
+            strings = strings,
+        )
+        assertFalse(splitToggles.expandedText.contains("网卡："))
+        assertTrue(splitToggles.expandedText.contains("IPv4 地址：192.168.1.4/24"))
+        assertTrue(splitToggles.expandedText.contains("IPv6 网关：fe80::1"))
+        assertFalse(splitToggles.expandedText.contains("IPv6 DNS："))
+
+        val ethernetDisconnected = MonitorNotificationFormatter.format(
+            config = NotificationDisplayConfig(
+                showWifiSsid = true,
+                showInterfaceName = true,
+                showIpv4Address = true,
+                showIpv4Gateway = false,
+                showIpv4Dns = false,
+                showIpv6Gateway = false,
+                showIpv6Dns = false,
+                showAutoConfigAndProfile = false,
+                showUpdatedTime = false,
+            ),
+            hasRoot = true,
+            autoConfigEnabled = true,
+            currentWifiSsid = null,
+            snapshot = InterfaceSnapshot(interfaceName = "eth0", isUp = false),
+            activeProfileName = null,
+            updatedAtMillis = null,
+            strings = strings,
+        )
+        assertTrue(ethernetDisconnected.expandedText.contains("Wi-Fi：未连接"))
+        assertTrue(ethernetDisconnected.expandedText.contains("网卡：eth0"))
+        assertTrue(ethernetDisconnected.expandedText.contains("IPv4 地址：无"))
     }
 
     @Test

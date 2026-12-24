@@ -312,12 +312,21 @@ fun SettingsScreen(
                         },
                     )
                     NotificationToggleRow(
-                        title = stringResource(R.string.settings_notify_show_iface_ip_title),
-                        description = stringResource(R.string.settings_notify_show_iface_ip_desc),
-                        checked = notifyConfig.showInterfaceAndIp,
-                        testTag = "settings_notify_toggle_iface_ip",
+                        title = stringResource(R.string.settings_notify_show_iface_name_title),
+                        description = stringResource(R.string.settings_notify_show_iface_name_desc),
+                        checked = notifyConfig.showInterfaceName,
+                        testTag = "settings_notify_toggle_iface_name",
                         onCheckedChange = {
-                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showInterfaceAndIp = it))
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showInterfaceName = it))
+                        },
+                    )
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_v4_addr_title),
+                        description = stringResource(R.string.settings_notify_show_v4_addr_desc),
+                        checked = notifyConfig.showIpv4Address,
+                        testTag = "settings_notify_toggle_v4_addr",
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showIpv4Address = it))
                         },
                     )
                     NotificationToggleRow(
@@ -339,12 +348,21 @@ fun SettingsScreen(
                         },
                     )
                     NotificationToggleRow(
-                        title = stringResource(R.string.settings_notify_show_v6_info_title),
-                        description = stringResource(R.string.settings_notify_show_v6_info_desc),
-                        checked = notifyConfig.showIpv6Info,
-                        testTag = "settings_notify_toggle_v6_info",
+                        title = stringResource(R.string.settings_notify_show_v6_gw_title),
+                        description = stringResource(R.string.settings_notify_show_v6_gw_desc),
+                        checked = notifyConfig.showIpv6Gateway,
+                        testTag = "settings_notify_toggle_v6_gw",
                         onCheckedChange = {
-                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showIpv6Info = it))
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showIpv6Gateway = it))
+                        },
+                    )
+                    NotificationToggleRow(
+                        title = stringResource(R.string.settings_notify_show_v6_dns_title),
+                        description = stringResource(R.string.settings_notify_show_v6_dns_desc),
+                        checked = notifyConfig.showIpv6Dns,
+                        testTag = "settings_notify_toggle_v6_dns",
+                        onCheckedChange = {
+                            onUpdateNotificationDisplayConfig(notifyConfig.copy(showIpv6Dns = it))
                         },
                     )
                     NotificationToggleRow(

@@ -8,10 +8,12 @@ import java.util.Locale
 
 data class NotificationDisplayConfig(
     val showWifiSsid: Boolean = true,
-    val showInterfaceAndIp: Boolean = true,
+    val showInterfaceName: Boolean = true,
+    val showIpv4Address: Boolean = true,
     val showIpv4Gateway: Boolean = true,
     val showIpv4Dns: Boolean = true,
-    val showIpv6Info: Boolean = false,
+    val showIpv6Gateway: Boolean = false,
+    val showIpv6Dns: Boolean = false,
     val showAutoConfigAndProfile: Boolean = true,
     val showUpdatedTime: Boolean = false,
 )
@@ -32,8 +34,8 @@ data class MonitorNotificationStrings(
     val wifiConnected: (String) -> String,
     val wifiDisconnectedDetail: String,
     val wifiDisconnectedShort: String,
-    val ifaceIp: (String) -> String,
-    val ifaceNoIpv4: (String) -> String,
+    val ifaceName: (String) -> String,
+    val ipv4Addr: (String) -> String,
     val ipv4Gw: (String) -> String,
     val ipv4GwShort: (String) -> String,
     val ipv4Dns: (String) -> String,
@@ -55,8 +57,8 @@ data class MonitorNotificationStrings(
             wifiConnected = { context.getString(R.string.notify_wifi_connected, it) },
             wifiDisconnectedDetail = context.getString(R.string.notify_wifi_disconnected_detail),
             wifiDisconnectedShort = context.getString(R.string.notify_wifi_disconnected_short),
-            ifaceIp = { context.getString(R.string.notify_iface_ip, it) },
-            ifaceNoIpv4 = { context.getString(R.string.notify_iface_no_ipv4, it) },
+            ifaceName = { context.getString(R.string.notify_iface_name, it) },
+            ipv4Addr = { context.getString(R.string.notify_ipv4_addr, it) },
             ipv4Gw = { context.getString(R.string.notify_ipv4_gw, it) },
             ipv4GwShort = { context.getString(R.string.notify_ipv4_gw_short, it) },
             ipv4Dns = { context.getString(R.string.notify_ipv4_dns, it) },
@@ -110,24 +112,38 @@ object MonitorNotificationFormatter {
             }
         }
 
+        val isEthernetConnected = snapshot != null &&
+            NetworkInspector.isLikelyWiredInterface(snapshot.interfaceName) &&
+            (snapshot.isDefaultActive || (
+                snapshot.isUp && (
+                    snapshot.ipv4Address.isNotBlank() ||
+                        snapshot.ipv6Addresses.isNotEmpty() ||
+                        snapshot.ipv4Gateway.isNotBlank() ||
+                        snapshot.ipv6Gateway.isNotBlank()
+                    )
+                ))
+
         if (config.showWifiSsid) {
             val ssidLabel = currentWifiSsid?.takeIf { it.isNotBlank() }
             if (ssidLabel != null) {
                 lines += strings.wifiConnected(ssidLabel)
                 summaryParts += ssidLabel
-            } else {
+            } else if (!isEthernetConnected) {
                 lines += strings.wifiDisconnectedDetail
                 summaryParts += strings.wifiDisconnectedShort
             }
         }
 
-        if (config.showInterfaceAndIp && snapshot != null) {
+        if (config.showInterfaceName && snapshot != null) {
+            lines += strings.ifaceName(snapshot.interfaceName)
+        }
+
+        if (config.showIpv4Address && snapshot != null) {
             if (snapshot.ipv4Address.isNotBlank()) {
-                val value = "${snapshot.interfaceName} · ${snapshot.ipv4Address}/${snapshot.ipv4Prefix}"
-                lines += strings.ifaceIp(value)
+                lines += strings.ipv4Addr("${snapshot.ipv4Address}/${snapshot.ipv4Prefix}")
                 if (summaryParts.size < 3) summaryParts += snapshot.ipv4Address
             } else {
-                lines += strings.ifaceNoIpv4(snapshot.interfaceName)
+                lines += strings.ipv4Addr(strings.valueNone)
             }
         }
 
@@ -144,10 +160,13 @@ object MonitorNotificationFormatter {
             lines += strings.ipv4Dns(dns)
         }
 
-        if (config.showIpv6Info && snapshot != null) {
+        if (config.showIpv6Gateway && snapshot != null) {
             val v6Gw = snapshot.ipv6Gateway.ifBlank { strings.valueNone }
-            val v6Dns = snapshot.ipv6DnsServers.joinToString(", ").ifBlank { strings.valueNone }
             lines += strings.ipv6Gw(v6Gw)
+        }
+
+        if (config.showIpv6Dns && snapshot != null) {
+            val v6Dns = snapshot.ipv6DnsServers.joinToString(", ").ifBlank { strings.valueNone }
             lines += strings.ipv6Dns(v6Dns)
         }
 
