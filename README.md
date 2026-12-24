@@ -34,20 +34,22 @@
 - **子网掩码 / CIDR 双向换算**。
 - **网关连通性检测**：支持对 IPv4 / IPv6 网关及公共 DNS 执行 `ping` / `ping6` 延迟测试（兼容 `fe80::` 链路本地地址自动绑定接口作用域）。
 - **网页访问检测**：纯 Kotlin Socket/TLS 发送 HTTP `HEAD` 请求（5 秒超时，**不依赖 `curl`/`wget` 或 Root 权限**），支持 **双栈 / IPv4 / IPv6** 模式并强制按协议族连接；严格以 HTTP `200` 判定成功，直观展示整体结论（网页访问正常 / 部分协议可达 / 访问失败）、**本次检测实际使用的 DNS**（含 `GWSW_DNS` NAT 重定向与 Android 私人 DNS/DoT 状态）、各协议解析 IP、耗时、状态徽章、`Server`/`Location` 信息，并支持展开查看或一键复制完整响应头。
-- **DNS 解析测试 (`nslookup`)**：支持留空走系统默认解析（遵循策略/NAT DNS 重定向），或指定任意 IPv4/IPv6 DNS 服务器直接发起 UDP DNS（A / AAAA、TTL、耗时）查询，兼容缺少 `nslookup` 命令的设备。
+- **DNS 解析测试 (`nslookup`)**：支持留空走 Android 系统解析器（规避 BusyBox `nslookup` 回退 `8.8.8.8` 的问题，并在结果头部显示当前实际生效的 DNS；IP 反向 PTR 查询默认使用当前生效 DNS），或指定任意 IPv4/IPv6 DNS 服务器直接发起 UDP DNS（A / AAAA、TTL、耗时）查询，兼容缺少 `nslookup` 命令的设备。
 - **路由追踪 (`traceroute`)**：支持 IPv4 / IPv6 / 自动模式与 8 / 15 / 25 跳配置，优先调用系统或 BusyBox 的 `traceroute`/`traceroute6`，缺失时自动回退为 `ping`/`ping6` 递增 TTL 探测，并标明当前探测使用的路由表范围（Root `main` 表 / 普通权限 APP 表）。
-- **只读路由表查看**：导出 `ip rule`、IPv4/IPv6 路由表、`ip addr` 与 `GWSW_DNS` NAT 规则。
+- **只读路由表查看**：导出 `ip rule`、IPv4/IPv6 路由表、`ip addr` 与 `GWSW_DNS` NAT 规则（内联终端输出框跟随外层页面统一滚动，避免 IPv6 等长结果被裁切）。
 
 ### 设置
 - **外观与主题**：支持手动切换「跟随系统 / 浅色 / 深色」主题模式，修改后立即生效并持久化保存。
 - **自动配置总开关**：可随时开启或暂停 Wi-Fi 匹配自动应用与断连自动恢复 DHCP；暂停后仍保留实时监测、状态栏显示与手动一键切换，重新开启后会立即重新检测并匹配应用。
-- **通知栏显示内容自定义**：内置实时预览，可自由勾选后台常驻通知中展示的内容（展开通知通过 `BigTextStyle` 显示多行详情，修改后立即刷新生效）：
+- **通知栏显示内容自定义**：内置实时预览，可自由独立开关后台常驻通知中的每一项内容（展开通知通过 `BigTextStyle` 显示多行详情，修改后立即刷新生效；连接以太网等有线网卡时会自动隐藏“Wi-Fi：未连接”提示，旧版合并开关状态自动兼容迁移）：
   - 自动配置状态与当前方案
   - Wi-Fi 名称（SSID）
-  - 活动网卡与 IPv4 地址
+  - 活动网卡
+  - IPv4 地址
   - IPv4 网关
   - IPv4 DNS
-  - IPv6 网关与 DNS
+  - IPv6 网关
+  - IPv6 DNS
   - 最后更新时间（`HH:mm:ss`）
 - **后台保活与自启权限**：
   - 开关后台常驻 Wi-Fi 监测前台服务（`WifiMonitorService`），支持熄屏与后台持续监听并在开机后配合 `BootCompletedReceiver` 自动恢复。
@@ -56,9 +58,7 @@
   - 当系统自启动策略被拦截时，作为保底措施将轻量脚本写入 `/data/adb/service.d/99-gateway-switch.sh`（权限 `0755`）。
   - 脚本不再固化具体方案或直接修改网关/DNS，而是在子 Shell 后台等待 `sys.boot_completed=1`、用户 0 解锁（`sys.user.0.ce_available` / `RUNNING_UNLOCKED`）、自定义等待秒数（5 / 15 / 30 / 60 秒）和 `pm path` 就绪后，通过 `am start-foreground-service`（失败回退 `am startservice`，最多重试 5 次）拉起后台监测服务；连上 Wi-Fi 后由应用自动应用匹配方案。
   - 执行日志输出至 `/data/adb/gateway-switch.log`，可在设置页直接预览脚本或查看开机日志。
-
-### 关于
-- 展示应用简介、核心特性、MIT 开源许可证说明及 GitHub 仓库入口。
+- **关于（设置子页）**：底部导航精简为 4 项（「切换面板 / 日志 / 工具 / 设置」），「关于」页位于「设置」底部子页（支持顶部与系统返回键）；展示开发者与贡献者 GitHub ID 及头像（本地缓存、离线回退首字母占位）、编译时读取的 `main` 分支提交数（无需联网更新统计）、应用简介、点击直跳浏览器的仓库与贡献者入口，以及默认折叠（展开/收起）的完整 MIT 许可证。
 
 ---
 
@@ -67,10 +67,10 @@
 1. **避免 BusyBox `ip` 兼容问题**：脚本显式优先调用 Android 原生 `/system/bin/ip`，避免部分 Root 方案的环境下调用到 BusyBox `ip` 导致大编号策略路由表（如 `1030`）报错。
 2. **多策略路由表更新与防断网替换**：
    - 切换静态 IPv4 地址时采用 `ip -4 addr replace` 先添加后清理旧地址，避免 `netd` 销毁策略路由表。
-   - 通过 `ip rule`、`ip route` 与 `/data/misc/net/rt_tables` 收集并解析目标网卡关联的全部策略路由表（排除 `local`/`main`/`default`/`unspec`），补全子网/主机直连路由并兼容 `onlink`，同时清理同表内残留的旧默认网关。
+   - 通过 `ip rule`、`ip route` 与 `/data/misc/net/rt_tables` 收集并解析目标网卡关联的全部策略路由表（排除 `local`/`main`/`default`/`unspec`），补全子网/主机直连路由并兼容 `onlink`；默认路由以高优先级 `metric 100`（IPv6 同时附带 `pref high`）下发并清理同网关旧的 `metric 1024` 路由，避免被路由器周期性 IPv6 RA 广播（默认 `metric 1024`）抢占。
 3. **DNS 切换双机制**：
    - Android 7–9：优先调用 `ndc resolver setnetdns` + `flushnet`。
-   - Android 10+（已移除 `ndc resolver setnetdns`）：自动回退到可逆的独立 NAT 链 `GWSW_DNS`（`iptables`/`ip6tables -t nat OUTPUT` 重定向 53 端口，并包含防回环 `-j RETURN` 规则）。若系统开启了私人 DNS（`private_dns_mode=hostname`），DoT 会绕过 53 端口重定向，脚本会给出提示。
+   - Android 10+（已移除 `ndc resolver setnetdns`）：自动回退到可逆的独立 NAT 链 `GWSW_DNS`（`iptables`/`ip6tables -t nat OUTPUT` 重定向 53 端口，并包含防回环 `-j RETURN` 规则），配置后尽力执行 `ndc resolver flushnet` / `flushdefaultif` 刷新旧缓存。若系统开启了私人 DNS（`private_dns_mode=hostname`），DoT 会绕过 53 端口重定向，脚本会给出提示。
 4. **Wi-Fi 自动匹配与断连恢复 DHCP**：
    - 前台 `MainViewModel` 与后台 `WifiMonitorService` 共享带互斥锁的 `WifiAutomationCoordinator`，避免并发重复执行 Root 命令。
    - 自动匹配优先过滤覆盖当前活动网卡的方案，并在多个候选方案中按 `lastAppliedAt` 降序选中最近一次应用过的方案，随后再依次参考 `isLastApplied`、`sortOrder` 与 `updatedAt`。
@@ -119,7 +119,7 @@
 
 ```text
 app/src/main/java/com/example/
-├── MainActivity.kt                    # 自适应导航入口（手机底部栏 / 大屏侧边栏）
+├── MainActivity.kt                    # 自适应导航入口（手机 4 项底部栏 / 大屏侧边栏，含设置→关于子页切换）
 ├── core/
 │   ├── BackgroundMonitorHelper.kt     # 电池优化、通知权限与 OEM 自启设置跳转
 │   ├── DnsQueryClient.kt              # 内置 UDP DNS (A/AAAA) 查询客户端
@@ -142,7 +142,7 @@ app/src/main/java/com/example/
 └── ui/
     ├── MainViewModel.kt               # 状态管理与 Root/脚本/诊断/偏好编排
     ├── components/                    # 通用组件、原生滚动容器（兼容长截屏）、拓扑动画、脚本预览弹窗
-    ├── screens/                       # 切换面板、方案编辑器、日志、工具、设置、关于页
+    ├── screens/                       # 切换面板、方案编辑器、日志、工具、设置（含关于子页）
     └── theme/                         # Material 3 浅色/深色主题、字体与配色
 app/src/main/res/values/strings.xml    # 统一管理的界面与提示文案资源（便于后续国际化）
 ```
