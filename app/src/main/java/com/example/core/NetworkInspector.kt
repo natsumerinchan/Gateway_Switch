@@ -255,7 +255,7 @@ class NetworkInspector(
         }
 
         if (route6Output.isNotBlank()) {
-            val parsed = parseDefaultGateway(route6Output)
+            val parsed = parseDefaultGateway(route6Output, isIpv6 = true)
             if (parsed != null && IpValidator.isValidIpv6(parsed)) {
                 v6Gw = IpValidator.stripZoneId(parsed)
             }
@@ -307,13 +307,36 @@ class NetworkInspector(
         }
     }
 
-    private fun parseDefaultGateway(routeOutput: String): String? {
-        val regex = Regex("""^default\s+via\s+(\S+)""")
-        for (line in routeOutput.lineSequence()) {
-            val match = regex.find(line.trim())
-            if (match != null) return match.groupValues[1]
+    internal fun parseDefaultGateway(routeOutput: String, isIpv6: Boolean = false): String? {
+        val defaultGwRegex = Regex("""^default\s+via\s+(\S+)""")
+        val metricRegex = Regex("""\bmetric\s+(\d+)\b""")
+        val prefRegex = Regex("""\bpref\s+(high|medium|low)\b""", RegexOption.IGNORE_CASE)
+        val defaultMetric = if (isIpv6) 1024 else 0
+
+        var bestGw: String? = null
+        var bestMetric = Int.MAX_VALUE
+        var bestPrefRank = Int.MAX_VALUE
+
+        for (rawLine in routeOutput.lineSequence()) {
+            val line = rawLine.trim()
+            val match = defaultGwRegex.find(line) ?: continue
+            val gw = match.groupValues[1]
+            val metric = metricRegex.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: defaultMetric
+            val prefRank = when (prefRegex.find(line)?.groupValues?.get(1)?.lowercase()) {
+                "high" -> 0
+                "low" -> 2
+                else -> 1 // medium
+            }
+            if (bestGw == null ||
+                metric < bestMetric ||
+                (metric == bestMetric && prefRank < bestPrefRank)
+            ) {
+                bestGw = gw
+                bestMetric = metric
+                bestPrefRank = prefRank
+            }
         }
-        return null
+        return bestGw
     }
 
     internal fun parseDnsResolverServers(dump: String, targetNetId: Int): Pair<List<String>, List<String>> {
