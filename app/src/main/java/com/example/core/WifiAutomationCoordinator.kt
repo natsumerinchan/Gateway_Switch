@@ -21,6 +21,7 @@ enum class WifiEvaluateOutcome {
     RESTORED_DHCP,
     PENDING_NETWORK,
     SKIPPED_COOLDOWN,
+    PAUSED_RANDOM_MAC,
     FAILED,
 }
 
@@ -47,6 +48,7 @@ object WifiAutomationCoordinator {
     private var lastAutoApplyAttemptSsid: String? = null
     private var lastAutoApplyAttemptProfileId: Long? = null
     private var lastAutoApplyAttemptAtMs: Long = 0L
+    private var lastRandomMacWarnedSsid: String? = null
 
     private val _events = MutableSharedFlow<WifiAutomationEvent>(extraBufferCapacity = 16)
     val events = _events.asSharedFlow()
@@ -225,6 +227,9 @@ object WifiAutomationCoordinator {
                 lastAutoApplyAttemptProfileId = null
                 lastAutoApplyAttemptAtMs = 0L
             }
+            if (currentSsid != lastRandomMacWarnedSsid) {
+                lastRandomMacWarnedSsid = null
+            }
 
             if (!preferences.autoConfigEnabled) {
                 return WifiEvaluateOutcome.IDLE
@@ -250,6 +255,24 @@ object WifiAutomationCoordinator {
                     // Right after boot or Wi-Fi association, interface may not have IPv4/netd table yet.
                     if (targetSnap == null || !targetSnap.isUp || targetSnap.ipv4Address.isBlank()) {
                         return WifiEvaluateOutcome.PENDING_NETWORK
+                    }
+
+                    // Pause auto-applying on randomized Wi-Fi MAC to avoid disconnect/reconnect loops.
+                    if (NetworkInspector.isLikelyWifiInterface(targetIface) &&
+                        targetSnap.macAddressMode == MacAddressMode.RANDOMIZED
+                    ) {
+                        if (lastRandomMacWarnedSsid != currentSsid) {
+                            lastRandomMacWarnedSsid = currentSsid
+                            val macSuffix = targetSnap.macAddress.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
+                            _events.tryEmit(
+                                WifiAutomationEvent.Toast(
+                                    context.getString(R.string.msg_random_mac_auto_paused, currentSsid, macSuffix),
+                                ),
+                            )
+                        }
+                        return WifiEvaluateOutcome.PAUSED_RANDOM_MAC
+                    } else if (lastRandomMacWarnedSsid == currentSsid) {
+                        lastRandomMacWarnedSsid = null
                     }
 
                     // Verify actual live kernel state instead of trusting stale DB `isLastApplied` across reboots.

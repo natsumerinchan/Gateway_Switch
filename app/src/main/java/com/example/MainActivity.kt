@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -68,6 +70,7 @@ import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.NoRootWarningDialog
+import com.example.ui.components.RandomMacWarningDialog
 import com.example.ui.components.ScriptPreviewDialog
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.LogsScreen
@@ -192,13 +195,21 @@ private fun GatewaySwitchApp(
         }
     }
 
-    val openSettingsOrNotify: (List<android.content.Intent>) -> Unit = { intents ->
+    val openSettingsOrNotify: (List<Intent>) -> Unit = { intents ->
         val opened = BackgroundMonitorHelper.openFirstResolvableIntent(context, intents)
         if (!opened) {
             scope.launch {
                 snackbarHostState.showSnackbar(context.getString(R.string.tools_bg_open_settings_failed))
             }
         }
+    }
+    val openWifiSettings: () -> Unit = {
+        openSettingsOrNotify(
+            listOf(
+                Intent(Settings.ACTION_WIFI_SETTINGS),
+                Intent(Settings.ACTION_WIRELESS_SETTINGS),
+            ),
+        )
     }
 
     val editingProfile = state.editingProfile
@@ -309,6 +320,7 @@ private fun GatewaySwitchApp(
                                 onDuplicateProfile = viewModel::duplicateProfile,
                                 onDeleteProfile = viewModel::requestDeleteProfile,
                                 onPreviewScript = viewModel::previewProfileScript,
+                                onOpenWifiSettings = openWifiSettings,
                                 modifier = contentModifier,
                             )
 
@@ -428,6 +440,15 @@ private fun GatewaySwitchApp(
         NoRootWarningDialog(
             onRecheck = viewModel::checkRootAndRefresh,
             onDismiss = viewModel::dismissNoRootDialog,
+        )
+    }
+
+    if (state.showRandomMacDialog) {
+        RandomMacWarningDialog(
+            macAddress = state.randomMacDialogAddress,
+            onOpenWifiSettings = openWifiSettings,
+            onRecheck = viewModel::checkRootAndRefresh,
+            onDismiss = viewModel::dismissRandomMacDialog,
         )
     }
 }

@@ -83,6 +83,7 @@ import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.Ipv6AddressInfo
 import com.example.core.Ipv6AddressScope
+import com.example.core.MacAddressMode
 import com.example.core.NetworkInspector
 import com.example.core.PublicIpState
 import com.example.ui.MainUiState
@@ -114,6 +115,7 @@ fun SwitchboardScreen(
     onDuplicateProfile: (GatewayProfile) -> Unit,
     onDeleteProfile: (GatewayProfile) -> Unit,
     onPreviewScript: (GatewayProfile) -> Unit,
+    onOpenWifiSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NativeScrollContainer(
@@ -181,6 +183,7 @@ fun SwitchboardScreen(
             onRefreshPublicIps = onRefreshPublicIps,
             onSaveCurrentAsProfile = onSaveCurrentAsProfile,
             onRestoreDhcp = onRestoreDhcp,
+            onOpenWifiSettings = onOpenWifiSettings,
         )
 
         // Profiles Section Title + inline New Profile button (avoids floating FAB seam artifacts)
@@ -269,6 +272,7 @@ private fun CurrentNetworkHeroCard(
     onRefreshPublicIps: () -> Unit,
     onSaveCurrentAsProfile: () -> Unit,
     onRestoreDhcp: () -> Unit,
+    onOpenWifiSettings: () -> Unit,
 ) {
     val gradientStart = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
     val gradientEnd = MaterialTheme.colorScheme.surface
@@ -404,6 +408,19 @@ private fun CurrentNetworkHeroCard(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+                    if (!isWired && active.isUp) {
+                        when (active.macAddressMode) {
+                            MacAddressMode.DEVICE -> SmallTagPill(
+                                text = stringResource(R.string.mac_badge_device),
+                                color = StatusSuccess,
+                            )
+                            MacAddressMode.RANDOMIZED -> SmallTagPill(
+                                text = stringResource(R.string.mac_badge_randomized),
+                                color = StatusWarning,
+                            )
+                            else -> Unit
+                        }
+                    }
                     if (formattedTime != null) {
                         Text(
                             text = stringResource(R.string.label_updated_at, formattedTime),
@@ -411,6 +428,54 @@ private fun CurrentNetworkHeroCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             modifier = Modifier.align(Alignment.CenterVertically),
                         )
+                    }
+                }
+            }
+
+            if (!isWired && active.isUp && active.macAddressMode == MacAddressMode.RANDOMIZED) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = StatusWarning.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("random_mac_warning_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.banner_random_mac_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = StatusWarning,
+                        )
+                        Text(
+                            text = stringResource(R.string.banner_random_mac_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (active.macAddress.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.dialog_random_mac_address, active.macAddress),
+                                style = MonoValueStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        DisableSelection {
+                            OutlinedButton(
+                                onClick = onOpenWifiSettings,
+                                border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.55f)),
+                                modifier = Modifier.testTag("banner_open_wifi_settings_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_open_wifi_settings),
+                                    color = StatusWarning,
+                                )
+                            }
+                        }
                     }
                 }
             }

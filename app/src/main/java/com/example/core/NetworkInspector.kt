@@ -111,6 +111,11 @@ class NetworkInspector(
                     systemIpv4DnsServers = v4Dns,
                     systemIpv6Gateway = v6Gw,
                     systemIpv6DnsServers = v6Dns,
+                    macAddressMode = if (isLikelyWiredInterface(name)) {
+                        MacAddressMode.NOT_APPLICABLE
+                    } else {
+                        MacAddressMode.UNKNOWN
+                    },
                 )
             }
 
@@ -155,6 +160,10 @@ class NetworkInspector(
                             systemIpv4Address = v4Addr,
                             systemIpv4Prefix = v4Prefix,
                             macAddress = mac,
+                            macAddressMode = classifyMacAddressMode(
+                                interfaceName = name,
+                                currentMac = mac,
+                            ),
                         )
                     }
                 }
@@ -175,9 +184,13 @@ class NetworkInspector(
                     val resolverDump = sections["DNSRESOLVER"].orEmpty()
                     val natV4Target = parseDnatTarget(sections["NAT4"].orEmpty(), isIpv6 = false)
                     val natV6Target = parseDnatTarget(sections["NAT6"].orEmpty(), isIpv6 = true)
+                    val (wifiInfoMac, wifiRandSetting, wifiRandMacHint) =
+                        parseActiveWifiMacInfo(sections["WIFI_MAC"].orEmpty())
 
                     for (name in validIfaces) {
                         val snap = results[name] ?: continue
+                        val isWifi = isLikelyWifiInterface(name)
+                        val linkOut = if (isWifi) sections["LINK:$name"].orEmpty() else ""
                         results[name] = enrichFromSections(
                             snapshot = snap,
                             dnsResolverDump = resolverDump,
@@ -187,6 +200,10 @@ class NetworkInspector(
                             addr6Output = sections["ADDR6:$name"].orEmpty(),
                             route4Output = sections["ROUTE4:$name"].orEmpty(),
                             route6Output = sections["ROUTE6:$name"].orEmpty(),
+                            linkOutput = linkOut,
+                            wifiInfoMac = if (isWifi) wifiInfoMac else null,
+                            wifiRandomizationSetting = if (isWifi) wifiRandSetting else null,
+                            wifiRandomizedMacHint = if (isWifi) wifiRandMacHint else null,
                         )
                     }
                 }
@@ -216,6 +233,10 @@ class NetworkInspector(
         addr6Output: String,
         route4Output: String,
         route6Output: String,
+        linkOutput: String = "",
+        wifiInfoMac: String? = null,
+        wifiRandomizationSetting: Int? = null,
+        wifiRandomizedMacHint: String? = null,
     ): InterfaceSnapshot {
         var v4Addr = snapshot.ipv4Address
         var v4Prefix = snapshot.ipv4Prefix
@@ -279,6 +300,19 @@ class NetworkInspector(
             overrideNotes.add(context.getString(R.string.dns_override_ipv6_nat))
         }
 
+        val currentMac = normalizeMac(parseLinkEtherMac(linkOutput))
+            ?: normalizeMac(wifiInfoMac)
+            ?: normalizeMac(snapshot.macAddress)
+            ?: ""
+        val permMac = normalizeMac(parsePermanentMac(linkOutput))
+        val macMode = classifyMacAddressMode(
+            interfaceName = snapshot.interfaceName,
+            currentMac = currentMac,
+            permanentMac = permMac,
+            randomizationSetting = wifiRandomizationSetting,
+            randomizedMacHint = wifiRandomizedMacHint,
+        )
+
         return snapshot.copy(
             ipv4Address = v4Addr,
             ipv4Prefix = v4Prefix,
@@ -289,6 +323,8 @@ class NetworkInspector(
             ipv4DnsServers = v4Dns,
             ipv6DnsServers = v6Dns,
             activeDnsOverrideNote = overrideNotes.joinToString(" · "),
+            macAddress = currentMac,
+            macAddressMode = macMode,
         )
     }
 
@@ -516,7 +552,18 @@ class NetworkInspector(
             appendLine("iptables -t nat -S GWSW_DNS 2>/dev/null || true")
             appendLine("echo '${BATCH_SECTION_PREFIX}NAT6${BATCH_SECTION_SUFFIX}'")
             appendLine("ip6tables -t nat -S GWSW_DNS 2>/dev/null || true")
-            for (iface in interfaceNames.filter { IpValidator.isValidInterfaceName(it) }) {
+            val validIfaces = interfaceNames.filter { IpValidator.isValidInterfaceName(it) }
+            if (validIfaces.any { isLikelyWifiInterface(it) }) {
+                appendLine("echo '${BATCH_SECTION_PREFIX}WIFI_MAC${BATCH_SECTION_SUFFIX}'")
+                appendLine(
+                    "dumpsys wifi 2>/dev/null | awk '" +
+                        "/mWifiInfo/ { print } " +
+                        "/^[[:space:]]*(\\*[[:space:]]*)?ID:.*SSID:/ { print } " +
+                        "/macRandomizationSetting|mRandomizedMacAddress|randomizedMac/ { print }" +
+                        "' | head -n 300 || true",
+                )
+            }
+            for (iface in validIfaces) {
                 appendLine("echo '${BATCH_SECTION_PREFIX}ADDR4:$iface${BATCH_SECTION_SUFFIX}'")
                 appendLine("\"\$IP_BIN\" -4 addr show dev '$iface' scope global 2>/dev/null || true")
                 appendLine("echo '${BATCH_SECTION_PREFIX}ADDR6:$iface${BATCH_SECTION_SUFFIX}'")
@@ -525,6 +572,12 @@ class NetworkInspector(
                 appendLine("\"\$IP_BIN\" -4 route show table all dev '$iface' 2>/dev/null || true")
                 appendLine("echo '${BATCH_SECTION_PREFIX}ROUTE6:$iface${BATCH_SECTION_SUFFIX}'")
                 appendLine("\"\$IP_BIN\" -6 route show table all dev '$iface' 2>/dev/null || true")
+                if (isLikelyWifiInterface(iface)) {
+                    appendLine("echo '${BATCH_SECTION_PREFIX}LINK:$iface${BATCH_SECTION_SUFFIX}'")
+                    appendLine("\"\$IP_BIN\" link show dev '$iface' 2>/dev/null || true")
+                    appendLine("cat '/sys/class/net/$iface/address' 2>/dev/null | sed 's/^/SYS_MAC: /' || true")
+                    appendLine("if command -v ethtool >/dev/null 2>&1; then ethtool -P '$iface' 2>/dev/null || true; fi")
+                }
             }
         }
 
@@ -557,6 +610,148 @@ class NetworkInspector(
                 lower.startsWith("wlx") ||
                 lower.startsWith("mlan") ||
                 lower.startsWith("swlan")
+        }
+
+        private val MAC_ADDRESS_REGEX = Regex("""\b([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\b""")
+        private val LINK_ETHER_REGEX = Regex("""\blink/ether\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\b""", RegexOption.IGNORE_CASE)
+        private val SYS_MAC_REGEX = Regex("""^\s*SYS_MAC:\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s*$""", RegexOption.IGNORE_CASE)
+        private val PERM_MAC_REGEX = Regex("""Permanent\s+address:\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})""", RegexOption.IGNORE_CASE)
+        private val WIFI_INFO_MAC_REGEX = Regex("""\bMAC:\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})""", RegexOption.IGNORE_CASE)
+        private val WIFI_INFO_NETID_REGEX = Regex("""\b(?:Net\s*ID|networkId)\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+        private val WIFI_INFO_SSID_REGEX = Regex("""\bSSID:\s*"([^"]*)"""")
+        private val CONFIG_ID_LINE_REGEX = Regex("""^\s*(\*)?\s*ID:\s*(\d+)\s+SSID:\s*"([^"]*)"""")
+        private val MAC_RAND_SETTING_REGEX = Regex("""\bmacRandomizationSetting\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+        private val RAND_MAC_ADDR_REGEX = Regex("""\bm?randomizedMac(?:Address)?\s*[:=]\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})""", RegexOption.IGNORE_CASE)
+
+        internal fun normalizeMac(raw: String?): String? {
+            val match = raw?.trim()?.let { MAC_ADDRESS_REGEX.find(it)?.groupValues?.get(1) } ?: return null
+            val upper = match.uppercase()
+            if (upper == "00:00:00:00:00:00" || upper == "02:00:00:00:00:00" || upper == "FF:FF:FF:FF:FF:FF") {
+                return null
+            }
+            return upper
+        }
+
+        internal fun isLocallyAdministeredMac(mac: String): Boolean {
+            val norm = normalizeMac(mac) ?: return false
+            val firstOctet = norm.substring(0, 2).toIntOrNull(16) ?: return false
+            return (firstOctet and 0x02) != 0 && (firstOctet and 0x01) == 0
+        }
+
+        internal fun parseLinkEtherMac(output: String): String? {
+            LINK_ETHER_REGEX.find(output)?.groupValues?.get(1)?.let { return normalizeMac(it) }
+            for (line in output.lineSequence()) {
+                SYS_MAC_REGEX.matchEntire(line)?.groupValues?.get(1)?.let { return normalizeMac(it) }
+            }
+            return null
+        }
+
+        internal fun parsePermanentMac(output: String): String? =
+            PERM_MAC_REGEX.find(output)?.groupValues?.get(1)?.let { normalizeMac(it) }
+
+        internal data class WifiActiveMacInfo(
+            val wifiInfoMac: String? = null,
+            val randomizationSetting: Int? = null,
+            val randomizedMacHint: String? = null,
+        )
+
+        internal fun parseActiveWifiMacInfo(dumpsysOutput: String): WifiActiveMacInfo {
+            if (dumpsysOutput.isBlank()) return WifiActiveMacInfo()
+            var wifiInfoMac: String? = null
+            var activeNetId: Int? = null
+            var activeSsid: String? = null
+
+            for (rawLine in dumpsysOutput.lineSequence()) {
+                if (rawLine.contains("mWifiInfo")) {
+                    if (wifiInfoMac == null) {
+                        wifiInfoMac = WIFI_INFO_MAC_REGEX.find(rawLine)?.groupValues?.get(1)?.let { normalizeMac(it) }
+                    }
+                    if (activeNetId == null) {
+                        activeNetId = WIFI_INFO_NETID_REGEX.find(rawLine)?.groupValues?.get(1)?.toIntOrNull()
+                    }
+                    if (activeSsid == null) {
+                        activeSsid = WIFI_INFO_SSID_REGEX.find(rawLine)?.groupValues?.get(1)?.let { cleanWifiSsid(it) }
+                    }
+                }
+            }
+
+            var blockMatchesActive = false
+            var matchedRandSetting: Int? = null
+            var matchedRandMac: String? = null
+            var fallbackStarredSetting: Int? = null
+            var fallbackStarredMac: String? = null
+            var currentIsStarred = false
+
+            for (rawLine in dumpsysOutput.lineSequence()) {
+                val idMatch = CONFIG_ID_LINE_REGEX.find(rawLine)
+                if (idMatch != null) {
+                    currentIsStarred = idMatch.groupValues[1].isNotEmpty()
+                    val blockId = idMatch.groupValues[2].toIntOrNull()
+                    val blockSsid = cleanWifiSsid(idMatch.groupValues[3])
+                    blockMatchesActive = (activeNetId != null && blockId == activeNetId) ||
+                        (activeNetId == null && activeSsid != null && blockSsid == activeSsid)
+                    continue
+                }
+                val randSetting = MAC_RAND_SETTING_REGEX.find(rawLine)?.groupValues?.get(1)?.toIntOrNull()
+                if (randSetting != null) {
+                    if (blockMatchesActive && matchedRandSetting == null) {
+                        matchedRandSetting = randSetting
+                    } else if (currentIsStarred && fallbackStarredSetting == null) {
+                        fallbackStarredSetting = randSetting
+                    }
+                }
+                val randMac = RAND_MAC_ADDR_REGEX.find(rawLine)?.groupValues?.get(1)?.let { normalizeMac(it) }
+                if (randMac != null) {
+                    if (blockMatchesActive && matchedRandMac == null) {
+                        matchedRandMac = randMac
+                    } else if (currentIsStarred && fallbackStarredMac == null) {
+                        fallbackStarredMac = randMac
+                    }
+                }
+            }
+
+            return WifiActiveMacInfo(
+                wifiInfoMac = wifiInfoMac,
+                randomizationSetting = matchedRandSetting ?: fallbackStarredSetting,
+                randomizedMacHint = matchedRandMac ?: fallbackStarredMac,
+            )
+        }
+
+        internal fun classifyMacAddressMode(
+            interfaceName: String,
+            currentMac: String,
+            permanentMac: String? = null,
+            randomizationSetting: Int? = null,
+            randomizedMacHint: String? = null,
+        ): MacAddressMode {
+            if (isLikelyWiredInterface(interfaceName)) return MacAddressMode.NOT_APPLICABLE
+            if (!isLikelyWifiInterface(interfaceName)) return MacAddressMode.UNKNOWN
+
+            val normCurrent = normalizeMac(currentMac)
+            val normPerm = normalizeMac(permanentMac)
+            if (normPerm != null && normCurrent != null) {
+                return if (normCurrent == normPerm) MacAddressMode.DEVICE else MacAddressMode.RANDOMIZED
+            }
+
+            when (randomizationSetting) {
+                0 -> return MacAddressMode.DEVICE
+                1, 2, 3 -> return MacAddressMode.RANDOMIZED
+            }
+
+            val normHint = normalizeMac(randomizedMacHint)
+            if (normHint != null && normCurrent != null && normCurrent == normHint) {
+                return MacAddressMode.RANDOMIZED
+            }
+
+            if (normCurrent != null) {
+                return if (isLocallyAdministeredMac(normCurrent)) {
+                    MacAddressMode.RANDOMIZED
+                } else {
+                    MacAddressMode.DEVICE
+                }
+            }
+
+            return MacAddressMode.UNKNOWN
         }
 
         internal fun isLikelyWiredInterface(name: String): Boolean {

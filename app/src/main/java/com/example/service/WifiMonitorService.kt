@@ -323,6 +323,7 @@ class WifiMonitorService : Service() {
                             continue
                         }
                     }
+                    WifiEvaluateOutcome.PAUSED_RANDOM_MAC -> Unit
                     WifiEvaluateOutcome.IDLE -> {
                         // Right after reconnecting Wi-Fi, the interface can already have an IPv4 address
                         // before `cmd wifi status` finishes exposing the new SSID. Retry briefly.

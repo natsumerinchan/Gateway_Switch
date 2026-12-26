@@ -629,3 +629,83 @@ fun NoRootWarningDialog(
         },
     )
 }
+
+@Composable
+fun RandomMacWarningDialog(
+    macAddress: String,
+    onOpenWifiSettings: () -> Unit,
+    onRecheck: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.ErrorOutline,
+                contentDescription = null,
+                tint = StatusWarning,
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.dialog_random_mac_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.dialog_random_mac_message),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (macAddress.isNotBlank()) {
+                        Surface(
+                            color = StatusWarning.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.35f)),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dialog_random_mac_address, macAddress),
+                                style = MonoValueStyle.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            FilledTonalButton(
+                onClick = {
+                    onDismiss()
+                    onOpenWifiSettings()
+                },
+                modifier = Modifier.testTag("random_mac_open_wifi_settings"),
+            ) {
+                Text(stringResource(R.string.action_open_wifi_settings))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        onDismiss()
+                        onRecheck()
+                    },
+                    modifier = Modifier.testTag("random_mac_recheck_button"),
+                ) {
+                    Text(stringResource(R.string.action_recheck))
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("random_mac_close_button"),
+                ) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        },
+    )
+}

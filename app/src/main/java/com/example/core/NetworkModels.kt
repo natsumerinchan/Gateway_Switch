@@ -51,6 +51,13 @@ data class Ipv6AddressInfo(
     val isTentative: Boolean = false,
 )
 
+enum class MacAddressMode {
+    NOT_APPLICABLE,
+    UNKNOWN,
+    DEVICE,
+    RANDOMIZED,
+}
+
 data class InterfaceSnapshot(
     val interfaceName: String,
     val netId: Int? = null,
@@ -74,6 +81,7 @@ data class InterfaceSnapshot(
     val systemIpv6DnsServers: List<String> = emptyList(),
     val activeDnsOverrideNote: String = "",
     val macAddress: String = "",
+    val macAddressMode: MacAddressMode = MacAddressMode.UNKNOWN,
     val refreshedAt: Long = System.currentTimeMillis(),
 )
 

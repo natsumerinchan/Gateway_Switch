@@ -18,6 +18,7 @@ import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
+import com.example.core.MacAddressMode
 import com.example.core.NetworkInspector
 import com.example.core.NotificationDisplayConfig
 import com.example.core.PingResult
@@ -76,6 +77,8 @@ data class MainUiState(
     val editingProfile: GatewayProfile? = null,
     val scriptPreview: ScriptPreviewState? = null,
     val showNoRootDialog: Boolean = false,
+    val showRandomMacDialog: Boolean = false,
+    val randomMacDialogAddress: String = "",
     val pendingDeleteProfile: GatewayProfile? = null,
     val showDhcpConfirmDialog: Boolean = false,
     val isPinging: Boolean = false,
@@ -154,6 +157,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val editingProfile: GatewayProfile? = null,
         val scriptPreview: ScriptPreviewState? = null,
         val showNoRootDialog: Boolean = false,
+        val showRandomMacDialog: Boolean = false,
+        val randomMacDialogAddress: String = "",
         val pendingDeleteProfile: GatewayProfile? = null,
         val showDhcpConfirmDialog: Boolean = false,
         val isPinging: Boolean = false,
@@ -221,6 +226,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             editingProfile = e.editingProfile,
             scriptPreview = e.scriptPreview,
             showNoRootDialog = e.showNoRootDialog,
+            showRandomMacDialog = e.showRandomMacDialog,
+            randomMacDialogAddress = e.randomMacDialogAddress,
             pendingDeleteProfile = e.pendingDeleteProfile,
             showDhcpConfirmDialog = e.showDhcpConfirmDialog,
             isPinging = e.isPinging,
@@ -914,6 +921,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ephemeral.update { it.copy(showNoRootDialog = false) }
     }
 
+    fun dismissRandomMacDialog() {
+        ephemeral.update { it.copy(showRandomMacDialog = false, randomMacDialogAddress = "") }
+    }
+
     fun requestRestoreDhcp() {
         ephemeral.update { it.copy(showDhcpConfirmDialog = true) }
     }
@@ -942,6 +953,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (ephemeral.value.rootStatus != RootStatus.GRANTED) {
             ephemeral.update { it.copy(showNoRootDialog = true) }
+            return
+        }
+
+        if (NetworkInspector.isLikelyWifiInterface(targetIface) &&
+            snap?.macAddressMode == MacAddressMode.RANDOMIZED
+        ) {
+            ephemeral.update {
+                it.copy(
+                    showRandomMacDialog = true,
+                    randomMacDialogAddress = snap.macAddress,
+                )
+            }
             return
         }
 

@@ -6,6 +6,7 @@ import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.Ipv6AddressScope
+import com.example.core.MacAddressMode
 import com.example.core.MonitorNotificationFormatter
 import com.example.core.MonitorNotificationStrings
 import com.example.core.NetworkInspector
@@ -1118,6 +1119,135 @@ class GatewayCoreTest {
         assertFalse(mismatch.overallSuccess)
         assertEquals(WebCheckFamily.IPV6, mismatch.results.single().family)
         assertTrue(mismatch.results.single().errorMessage.orEmpty().contains("IPv6"))
+    }
+
+    @Test
+    fun macAddressParsingAndClassification() {
+        // normalizeMac handles casing/whitespace and filters placeholder/broadcast values
+        assertEquals("DA:A1:19:11:22:33", NetworkInspector.normalizeMac("  da:a1:19:11:22:33  "))
+        assertNull(NetworkInspector.normalizeMac("00:00:00:00:00:00"))
+        assertNull(NetworkInspector.normalizeMac("02:00:00:00:00:00"))
+        assertNull(NetworkInspector.normalizeMac("ff:ff:ff:ff:ff:ff"))
+        assertNull(NetworkInspector.normalizeMac("not-a-mac"))
+        assertNull(NetworkInspector.normalizeMac(null))
+
+        // IEEE 802 locally administered unicast bit check
+        assertTrue(NetworkInspector.isLocallyAdministeredMac("DA:A1:19:11:22:33"))
+        assertTrue(NetworkInspector.isLocallyAdministeredMac("6E:12:34:56:78:9A"))
+        assertFalse(NetworkInspector.isLocallyAdministeredMac("AC:BC:32:11:22:33"))
+        assertFalse(NetworkInspector.isLocallyAdministeredMac("03:00:00:00:00:01")) // multicast bit set
+
+        // parseLinkEtherMac prefers link/ether and falls back to SYS_MAC
+        val ipLinkOutput = """
+            12: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP qlen 3000
+                link/ether 7a:b1:22:33:44:55 brd ff:ff:ff:ff:ff:ff
+            SYS_MAC: ac:bc:32:99:88:77
+        """.trimIndent()
+        assertEquals("7A:B1:22:33:44:55", NetworkInspector.parseLinkEtherMac(ipLinkOutput))
+        assertEquals(
+            "AC:BC:32:99:88:77",
+            NetworkInspector.parseLinkEtherMac("SYS_MAC: ac:bc:32:99:88:77\n"),
+        )
+        assertNull(NetworkInspector.parseLinkEtherMac("link/ether 00:00:00:00:00:00"))
+
+        // parsePermanentMac extracts ethtool -P output
+        assertEquals(
+            "AC:BC:32:11:22:33",
+            NetworkInspector.parsePermanentMac("Permanent address: ac:bc:32:11:22:33"),
+        )
+        assertNull(NetworkInspector.parsePermanentMac("Permanent address: 02:00:00:00:00:00"))
+
+        // parseActiveWifiMacInfo matches active network by Net ID
+        val dumpsysById = """
+            mWifiInfo SSID: "Home_5G", BSSID: 11:22:33:44:55:66, MAC: de:ad:be:ef:00:01, Net ID: 7
+             ID: 3 SSID: "Guest" PROVIDER-NAME: null
+               macRandomizationSetting: 0
+               mRandomizedMacAddress: 02:00:00:00:00:00
+            * ID: 7 SSID: "Home_5G" PROVIDER-NAME: null
+               macRandomizationSetting: 1
+               mRandomizedMacAddress: de:ad:be:ef:00:01
+        """.trimIndent()
+        val infoById = NetworkInspector.parseActiveWifiMacInfo(dumpsysById)
+        assertEquals("DE:AD:BE:EF:00:01", infoById.wifiInfoMac)
+        assertEquals(1, infoById.randomizationSetting)
+        assertEquals("DE:AD:BE:EF:00:01", infoById.randomizedMacHint)
+
+        // parseActiveWifiMacInfo matches by SSID when Net ID is absent
+        val dumpsysBySsid = """
+            mWifiInfo SSID: "Office", BSSID: aa:bb:cc:dd:ee:ff, MAC: 02:00:00:00:00:00
+             ID: 1 SSID: "Office"
+               macRandomizationSetting: 0
+        """.trimIndent()
+        val infoBySsid = NetworkInspector.parseActiveWifiMacInfo(dumpsysBySsid)
+        assertNull(infoBySsid.wifiInfoMac) // placeholder masked out
+        assertEquals(0, infoBySsid.randomizationSetting)
+        assertNull(infoBySsid.randomizedMacHint)
+
+        // classifyMacAddressMode precedence rules
+        assertEquals(
+            MacAddressMode.NOT_APPLICABLE,
+            NetworkInspector.classifyMacAddressMode("eth0", "DA:A1:19:11:22:33"),
+        )
+        assertEquals(
+            MacAddressMode.UNKNOWN,
+            NetworkInspector.classifyMacAddressMode("custom0", "AC:BC:32:11:22:33"),
+        )
+        assertEquals(
+            MacAddressMode.DEVICE,
+            NetworkInspector.classifyMacAddressMode(
+                interfaceName = "wlan0",
+                currentMac = "AC:BC:32:11:22:33",
+                permanentMac = "ac:bc:32:11:22:33",
+                randomizationSetting = 1, // permanent MAC match takes precedence
+            ),
+        )
+        assertEquals(
+            MacAddressMode.RANDOMIZED,
+            NetworkInspector.classifyMacAddressMode(
+                interfaceName = "wlan0",
+                currentMac = "7A:B1:22:33:44:55",
+                permanentMac = "AC:BC:32:11:22:33",
+                randomizationSetting = 0, // permanent MAC mismatch takes precedence
+            ),
+        )
+        assertEquals(
+            MacAddressMode.DEVICE,
+            NetworkInspector.classifyMacAddressMode(
+                interfaceName = "wlan0",
+                currentMac = "DA:A1:19:11:22:33",
+                randomizationSetting = 0, // dumpsys explicit device MAC overrides LAA bit
+            ),
+        )
+        assertEquals(
+            MacAddressMode.RANDOMIZED,
+            NetworkInspector.classifyMacAddressMode(
+                interfaceName = "wlan0",
+                currentMac = "AC:BC:32:11:22:33",
+                randomizationSetting = 3,
+            ),
+        )
+        assertEquals(
+            MacAddressMode.RANDOMIZED,
+            NetworkInspector.classifyMacAddressMode(
+                interfaceName = "wlan0",
+                currentMac = "AC:BC:32:11:22:33",
+                randomizedMacHint = "ac:bc:32:11:22:33",
+            ),
+        )
+        // LAA fallback when no permanent MAC or dumpsys setting is present
+        assertEquals(
+            MacAddressMode.RANDOMIZED,
+            NetworkInspector.classifyMacAddressMode("wlan0", "DA:A1:19:11:22:33"),
+        )
+        assertEquals(
+            MacAddressMode.DEVICE,
+            NetworkInspector.classifyMacAddressMode("wlan0", "AC:BC:32:11:22:33"),
+        )
+        // Masked/placeholder MAC without dumpsys info -> UNKNOWN
+        assertEquals(
+            MacAddressMode.UNKNOWN,
+            NetworkInspector.classifyMacAddressMode("wlan0", "02:00:00:00:00:00"),
+        )
     }
 }
 

@@ -110,6 +110,16 @@
     <string name="dialog_script_title">Root 执行脚本预览</string>
     <string name="dialog_no_root_title">未检测到 Root 权限</string>
     <string name="dialog_no_root_message">当前设备未授权或缺少 su 权限，无法直接修改系统路由与 DNS。你仍可保存配置方案并预览/复制完整的 Root Shell 脚本手动执行。</string>
+    <string name="dialog_random_mac_title">检测到随机 MAC 地址</string>
+    <string name="dialog_random_mac_message">当前 Wi-Fi 正在使用随机 MAC 地址，已暂停应用配置方案，否则会导致持续断连重连循环。\n\n请在系统 Wi-Fi 详情 →「隐私」中切换为「使用设备 MAC」，然后点击「重新检测」。</string>
+    <string name="dialog_random_mac_address">当前 MAC：%1$s</string>
+    <string name="action_open_wifi_settings">去 Wi-Fi 设置</string>
+    <string name="action_recheck">重新检测</string>
+    <string name="mac_badge_device">设备 MAC</string>
+    <string name="mac_badge_randomized">随机 MAC</string>
+    <string name="banner_random_mac_title">检测到随机 MAC，已暂停应用方案</string>
+    <string name="banner_random_mac_desc">随机 MAC 会导致应用方案后一直断连重连循环，请前往系统 Wi-Fi 详情将隐私设置改为「使用设备 MAC」。</string>
+    <string name="msg_random_mac_auto_paused">Wi-Fi「%1$s」正在使用随机 MAC%2$s，已暂停自动应用方案，请改为设备 MAC</string>
     <string name="msg_copied">已复制到剪贴板</string>
     <string name="msg_profile_saved">配置方案已保存</string>
     <string name="msg_profile_deleted">已删除配置方案</string>
