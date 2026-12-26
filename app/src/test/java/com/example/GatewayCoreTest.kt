@@ -1249,6 +1249,51 @@ class GatewayCoreTest {
             NetworkInspector.classifyMacAddressMode("wlan0", "02:00:00:00:00:00"),
         )
     }
+
+    @Test
+    fun android11Kernel414ScriptFallbacksAndSyntax() = runBlocking {
+        val profile = GatewayProfile(
+            name = "旁路由 4.14",
+            interfaceName = "wlan0",
+            keepCurrentIpv4 = false,
+            ipv4Address = "192.168.1.150",
+            ipv4Prefix = 24,
+            ipv4Gateway = "192.168.1.10",
+            ipv4Dns = "192.168.1.10",
+            ipv6Enabled = true,
+            ipv6Gateway = "fe80::2b:d1ff:fecb:c08f",
+            ipv6Dns = "fe80::2b:d1ff:fecb:c08f",
+        )
+        val script = GatewayCommandBuilder.buildApplyScript(profile).getOrThrow()
+
+        // Must check NO-CARRIER, resolve numeric table IDs, inspect ip -6 rules,
+        // fallback without `brd +`, guard `ip -4 addr del` behind verification,
+        // and fallback to `ip -6 route add` / `del` on File exists without swallowing stderr.
+        assertTrue(script.contains("resolve_table_id()"))
+        assertTrue(script.contains("ip -6 rule show"))
+        assertTrue(script.contains("NO-CARRIER"))
+        assertTrue(script.contains("ip -4 addr replace '192.168.1.150/24' dev \$IFACE"))
+        assertTrue(script.contains("awk -v t='192.168.1.150/24'"))
+        assertTrue(script.contains("已保留原有地址"))
+        assertTrue(script.contains("try_v4_gw_in_table()"))
+        assertTrue(script.contains("try_v6_gw_in_table()"))
+        assertTrue(script.contains("ip -6 route add default via 'fe80::2b:d1ff:fecb:c08f' dev \$IFACE metric 100 pref high table \"\$_T\""))
+        assertTrue(script.contains("ip -6 route add default via 'fe80::2b:d1ff:fecb:c08f' dev \$IFACE metric 100 table \"\$_T\""))
+        assertTrue(script.contains("4.14 内核未启用或限制了独立 IPv6 策略表"))
+
+        // Validate POSIX shell syntax for single, auto, and multi-interface scripts.
+        val shell = RootShell()
+        val autoScript = GatewayCommandBuilder.buildApplyScript(
+            profile.copy(interfaceName = GatewayCommandBuilder.AUTO_INTERFACE),
+        ).getOrThrow()
+        val multiScript = GatewayCommandBuilder.buildApplyScript(
+            profile.copy(interfaceName = "wlan0, eth0"),
+        ).getOrThrow()
+        listOf(script, autoScript, multiScript).forEach { s ->
+            val syntaxCheck = shell.executeUnprivileged(listOf("sh", "-n", "-c", s), timeoutSeconds = 5)
+            assertEquals("Shell syntax error: ${syntaxCheck.stderr}", 0, syntaxCheck.exitCode)
+        }
+    }
 }
 
 
