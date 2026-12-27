@@ -18,6 +18,8 @@ import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
+import com.example.core.KernelCapabilities
+import com.example.core.KernelCapabilityChecker
 import com.example.core.MacAddressMode
 import com.example.core.NetworkInspector
 import com.example.core.NotificationDisplayConfig
@@ -107,6 +109,8 @@ data class MainUiState(
     val autoConfigEnabled: Boolean = true,
     val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val kernelCapabilities: KernelCapabilities? = null,
+    val isCheckingKernel: Boolean = false,
     val showAboutSubpage: Boolean = false,
 ) {
     val activeSnapshot: InterfaceSnapshot
@@ -187,6 +191,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val autoConfigEnabled: Boolean = true,
         val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
         val themeMode: ThemeMode = ThemeMode.SYSTEM,
+        val kernelCapabilities: KernelCapabilities? = null,
+        val isCheckingKernel: Boolean = false,
         val showAboutSubpage: Boolean = false,
     )
 
@@ -203,6 +209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoConfigEnabled = preferences.autoConfigEnabled,
             notificationDisplayConfig = preferences.notificationDisplayConfig,
             themeMode = preferences.themeMode,
+            kernelCapabilities = preferences.kernelCapabilities,
         ),
     )
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -256,12 +263,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoConfigEnabled = e.autoConfigEnabled,
             notificationDisplayConfig = e.notificationDisplayConfig,
             themeMode = e.themeMode,
+            kernelCapabilities = e.kernelCapabilities,
+            isCheckingKernel = e.isCheckingKernel,
             showAboutSubpage = e.showAboutSubpage,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = MainUiState(themeMode = preferences.themeMode),
+        initialValue = MainUiState(
+            themeMode = preferences.themeMode,
+            kernelCapabilities = preferences.kernelCapabilities,
+        ),
     )
 
     init {
@@ -415,6 +427,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: ThemeMode) {
         preferences.themeMode = mode
         ephemeral.update { it.copy(themeMode = mode) }
+    }
+
+    fun checkKernelCapabilities() {
+        runKernelCapabilitiesCheck(silent = false)
+    }
+
+    private fun runKernelCapabilitiesCheck(silent: Boolean) {
+        if (ephemeral.value.rootStatus != RootStatus.GRANTED) {
+            if (!silent) {
+                ephemeral.update { it.copy(showNoRootDialog = true) }
+            }
+            return
+        }
+        if (ephemeral.value.isCheckingKernel) return
+        viewModelScope.launch {
+            ephemeral.update { it.copy(isCheckingKernel = true) }
+            val result = KernelCapabilityChecker.check(rootShell)
+            if (result.isSuccess) {
+                val caps = result.getOrThrow()
+                preferences.kernelCapabilities = caps
+                ephemeral.update {
+                    it.copy(
+                        kernelCapabilities = caps,
+                        isCheckingKernel = false,
+                    )
+                }
+                if (!silent) {
+                    val msg = if (caps.unsupportedCount == 0) {
+                        str(R.string.msg_kernel_check_all_ok, caps.supportedCount)
+                    } else {
+                        str(R.string.msg_kernel_check_done, caps.supportedCount, caps.unsupportedCount)
+                    }
+                    _toastMessage.tryEmit(msg)
+                }
+            } else {
+                ephemeral.update { it.copy(isCheckingKernel = false) }
+                if (!silent) {
+                    _toastMessage.tryEmit(
+                        str(
+                            R.string.msg_kernel_check_failed,
+                            result.exceptionOrNull()?.message.orEmpty().ifBlank { str(R.string.diag_unknown_error) },
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     fun setAutoConfigEnabled(enabled: Boolean) {
@@ -681,6 +739,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (granted) {
                 launch { checkBootScriptStatus() }
+                if (preferences.kernelCapabilities == null) {
+                    runKernelCapabilitiesCheck(silent = true)
+                }
             } else {
                 ephemeral.update { it.copy(isBootScriptInstalled = false) }
             }
@@ -872,6 +933,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
             existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
             overrideInterfaceName = null,
+            kernelCapabilities = ephemeral.value.kernelCapabilities,
         )
         if (result.isSuccess) {
             val suffix = when {
@@ -945,6 +1007,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
             existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
             overrideInterfaceName = if (isAuto) targetIface else null,
+            kernelCapabilities = ephemeral.value.kernelCapabilities,
         )
         if (scriptCheck.isFailure) {
             _toastMessage.tryEmit(formatError(scriptCheck.exceptionOrNull(), R.string.msg_validation_failed))
@@ -1015,6 +1078,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             existingIpv4Dns = snap?.ipv4DnsServers.orEmpty(),
             existingIpv6Dns = snap?.ipv6DnsServers.orEmpty(),
             overrideInterfaceName = if (isAuto) targetIface else null,
+            kernelCapabilities = ephemeral.value.kernelCapabilities,
         )
         if (scriptResult.isFailure) {
             _toastMessage.tryEmit(formatError(scriptResult.exceptionOrNull(), R.string.msg_validation_failed))

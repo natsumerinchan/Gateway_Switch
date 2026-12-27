@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,10 +25,12 @@ import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.KernelCapabilities
 import com.example.core.MonitorNotificationFormatter
 import com.example.core.MonitorNotificationStrings
 import com.example.core.NotificationDisplayConfig
@@ -69,6 +73,10 @@ import com.example.data.ThemeMode
 import com.example.ui.MainUiState
 import com.example.ui.components.NativeScrollContainer
 import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -85,6 +93,7 @@ fun SettingsScreen(
     onSelectBootDelay: (Int) -> Unit,
     onPreviewBootScript: () -> Unit,
     onViewBootLog: () -> Unit,
+    onCheckKernelCapabilities: () -> Unit,
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -642,6 +651,13 @@ fun SettingsScreen(
                 )
             }
 
+            // Kernel capability check card
+            KernelCapabilitiesCard(
+                capabilities = state.kernelCapabilities,
+                isChecking = state.isCheckingKernel,
+                onCheck = onCheckKernelCapabilities,
+            )
+
             // About subpage entry card
             val versionLabel = if (BuildConfig.VERSION_NAME.startsWith("v", ignoreCase = true)) {
                 BuildConfig.VERSION_NAME
@@ -878,6 +894,218 @@ private fun KeepAliveSettingRow(
                     Text(actionLabel)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun KernelCapabilitiesCard(
+    capabilities: KernelCapabilities?,
+    isChecking: Boolean,
+    onCheck: () -> Unit,
+) {
+    val timeFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
+    val checkedAtText = remember(capabilities?.checkedAtMillis) {
+        capabilities?.checkedAtMillis?.let { timeFormatter.format(Date(it)) }
+    }
+    SettingsCard(
+        icon = Icons.Filled.Memory,
+        title = stringResource(R.string.settings_kernel_card_title),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_kernel_card_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (capabilities != null && capabilities.hasAnyChecked) {
+                    SelectionContainer {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_kernel_version_label,
+                                capabilities.kernelVersion.ifBlank {
+                                    stringResource(R.string.settings_kernel_version_unknown)
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.settings_kernel_summary_counts,
+                            capabilities.supportedCount,
+                            capabilities.unsupportedCount,
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (capabilities.unsupportedCount > 0) StatusWarning else StatusSuccess,
+                    )
+                    if (checkedAtText != null) {
+                        Text(
+                            text = stringResource(R.string.settings_kernel_last_checked, checkedAtText),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.settings_kernel_never_checked),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        FilledTonalButton(
+            onClick = onCheck,
+            enabled = !isChecking,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("settings_kernel_check_button"),
+        ) {
+            if (isChecking) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.settings_kernel_checking))
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(
+                        if (capabilities?.hasAnyChecked == true) R.string.settings_kernel_recheck_btn
+                        else R.string.settings_kernel_check_btn,
+                    ),
+                )
+            }
+        }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            KernelCapabilityRow(
+                title = stringResource(R.string.settings_kernel_item_ip_title),
+                description = stringResource(R.string.settings_kernel_item_ip_desc),
+                supported = capabilities?.hasIpBinary,
+            )
+            KernelCapabilityRow(
+                title = stringResource(R.string.settings_kernel_item_v4_policy_title),
+                description = stringResource(R.string.settings_kernel_item_v4_policy_desc),
+                supported = capabilities?.ipv4PolicyRouting,
+            )
+            KernelCapabilityRow(
+                title = stringResource(R.string.settings_kernel_item_v6_stack_title),
+                description = stringResource(R.string.settings_kernel_item_v6_stack_desc),
+                supported = capabilities?.ipv6Supported,
+            )
+            KernelCapabilityRow(
+                title = stringResource(R.string.settings_kernel_item_v6_policy_title),
+                description = stringResource(R.string.settings_kernel_item_v6_policy_desc),
+                supported = capabilities?.ipv6PolicyRouting,
+            )
+            KernelCapabilityRow(
+                title = stringResource(R.string.settings_kernel_item_v4_nat_title),
+                description = stringResource(R.string.settings_kernel_item_v4_nat_desc),
+                supported = capabilities?.ipv4NatSupported,
+            )
+            KernelCapabilityRow(
+                title = stringResource(R.string.settings_kernel_item_v6_nat_title),
+                description = stringResource(R.string.settings_kernel_item_v6_nat_desc),
+                supported = capabilities?.ipv6NatSupported,
+            )
+            KernelCapabilityRow(
+                title = stringResource(R.string.settings_kernel_item_ndc_title),
+                description = stringResource(R.string.settings_kernel_item_ndc_desc),
+                supported = capabilities?.ndcSetNetDnsSupported,
+                showDivider = false,
+            )
+        }
+
+        Text(
+            text = stringResource(R.string.settings_kernel_auto_skip_note),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun KernelCapabilityRow(
+    title: String,
+    description: String,
+    supported: Boolean?,
+    showDivider: Boolean = true,
+) {
+    val pillColor = when (supported) {
+        true -> StatusSuccess
+        false -> StatusWarning
+        null -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val pillText = when (supported) {
+        true -> stringResource(R.string.settings_kernel_status_supported)
+        false -> stringResource(R.string.settings_kernel_status_unsupported)
+        null -> stringResource(R.string.settings_kernel_status_unknown)
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Surface(
+                color = pillColor.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, pillColor.copy(alpha = 0.35f)),
+            ) {
+                Text(
+                    text = pillText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = pillColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
         }
     }
 }

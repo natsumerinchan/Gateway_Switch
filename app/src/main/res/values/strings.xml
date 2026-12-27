@@ -337,6 +337,37 @@
     <!-- Settings extra -->
     <string name="settings_boot_updating">正在更新 /data/adb/service.d/ 脚本…</string>
     <string name="settings_boot_delay_seconds">%1$d 秒</string>
+    <string name="settings_kernel_card_title">内核配置检查</string>
+    <string name="settings_kernel_card_desc">检测当前内核与系统命令支持情况，应用方案时将自动忽略不支持的功能（如 ip6tables nat）。</string>
+    <string name="settings_kernel_check_btn">检查内核配置</string>
+    <string name="settings_kernel_recheck_btn">重新检查</string>
+    <string name="settings_kernel_checking">检查中…</string>
+    <string name="settings_kernel_version_label">内核版本：%1$s</string>
+    <string name="settings_kernel_version_unknown">未知</string>
+    <string name="settings_kernel_last_checked">上次检查：%1$s</string>
+    <string name="settings_kernel_never_checked">尚未检查，点击下方按钮开始检测</string>
+    <string name="settings_kernel_summary_counts">支持 %1$d 项 · 不支持（自动忽略）%2$d 项</string>
+    <string name="settings_kernel_status_supported">支持</string>
+    <string name="settings_kernel_status_unsupported">不支持 · 已忽略</string>
+    <string name="settings_kernel_status_unknown">未检测</string>
+    <string name="settings_kernel_item_ip_title">iproute2 (ip)</string>
+    <string name="settings_kernel_item_ip_desc">基础路由与网卡地址管理命令</string>
+    <string name="settings_kernel_item_v4_policy_title">IPv4 策略路由</string>
+    <string name="settings_kernel_item_v4_policy_desc">ip rule / 多路由表 (CONFIG_IP_MULTIPLE_TABLES)</string>
+    <string name="settings_kernel_item_v6_stack_title">IPv6 协议栈</string>
+    <string name="settings_kernel_item_v6_stack_desc">内核 IPv6 网络支持</string>
+    <string name="settings_kernel_item_v6_policy_title">IPv6 策略路由</string>
+    <string name="settings_kernel_item_v6_policy_desc">ip -6 rule / 独立 IPv6 策略路由表</string>
+    <string name="settings_kernel_item_v4_nat_title">iptables nat 表</string>
+    <string name="settings_kernel_item_v4_nat_desc">用于 IPv4 DNS 53 端口 NAT 重定向</string>
+    <string name="settings_kernel_item_v6_nat_title">ip6tables nat 表</string>
+    <string name="settings_kernel_item_v6_nat_desc">用于 IPv6 DNS 53 端口 NAT 重定向（Linux 4.14 常见缺失）</string>
+    <string name="settings_kernel_item_ndc_title">ndc resolver setnetdns</string>
+    <string name="settings_kernel_item_ndc_desc">旧版系统 DNS 接口（Android 10+ 移除后改用 NAT 重定向）</string>
+    <string name="settings_kernel_auto_skip_note">说明：检测为“不支持”的功能将在应用方案和自动匹配时直接跳过，避免重复失败或多余告警；重新检查可实时刷新结果。</string>
+    <string name="msg_kernel_check_done">内核检查完成：支持 %1$d 项，不支持 %2$d 项（已自动忽略）</string>
+    <string name="msg_kernel_check_all_ok">内核检查完成：全部 %1$d 项功能均支持</string>
+    <string name="msg_kernel_check_failed">内核配置检查失败：%1$s</string>
 
     <!-- Tools extra -->
     <string name="tools_root_hint_checking">正在调用 su 检测管理员权限…</string>

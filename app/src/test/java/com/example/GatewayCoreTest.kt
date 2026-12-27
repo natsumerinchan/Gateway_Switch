@@ -6,6 +6,8 @@ import com.example.core.GatewayProfile
 import com.example.core.InterfaceSnapshot
 import com.example.core.IpValidator
 import com.example.core.Ipv6AddressScope
+import com.example.core.KernelCapabilities
+import com.example.core.KernelCapabilityChecker
 import com.example.core.MacAddressMode
 import com.example.core.MonitorNotificationFormatter
 import com.example.core.MonitorNotificationStrings
@@ -1302,6 +1304,112 @@ class GatewayCoreTest {
             val syntaxCheck = shell.executeUnprivileged(listOf("sh", "-n", "-c", s), timeoutSeconds = 5)
             assertEquals("Shell syntax error: ${syntaxCheck.stderr}", 0, syntaxCheck.exitCode)
         }
+    }
+
+    @Test
+    fun kernelCapabilitiesProbeAndAutoSkip() = runBlocking {
+        val shell = RootShell()
+        val probeScript = KernelCapabilityChecker.buildProbeScript()
+        val probeSyntax = shell.executeUnprivileged(listOf("sh", "-n", "-c", probeScript), timeoutSeconds = 5)
+        assertEquals("Probe script syntax error: ${probeSyntax.stderr}", 0, probeSyntax.exitCode)
+
+        val sampleOutput = """
+            KERNEL_VERSION=4.14.186+
+            HAS_IP=1
+            IPV4_POLICY=1
+            IPV6_STACK=1
+            IPV6_POLICY=1
+            IPV4_NAT=1
+            IPV6_NAT=0
+            NDC_SETNETDNS=0
+            MALFORMED_LINE
+        """.trimIndent()
+        val caps = KernelCapabilityChecker.parseProbeOutput(sampleOutput, checkedAtMillis = 123456L)
+        assertEquals("4.14.186+", caps.kernelVersion)
+        assertEquals(true, caps.hasIpBinary)
+        assertEquals(true, caps.ipv4PolicyRouting)
+        assertEquals(true, caps.ipv6Supported)
+        assertEquals(true, caps.ipv6PolicyRouting)
+        assertEquals(true, caps.ipv4NatSupported)
+        assertEquals(false, caps.ipv6NatSupported)
+        assertEquals(false, caps.ndcSetNetDnsSupported)
+        assertEquals(5, caps.supportedCount)
+        assertEquals(2, caps.unsupportedCount)
+        assertTrue(caps.shouldSkipIpv6Nat)
+        assertTrue(caps.shouldSkipNdcSetNetDns)
+        assertFalse(caps.shouldSkipIpv4Nat)
+        assertFalse(caps.shouldSkipIpv6)
+
+        val profile = GatewayProfile(
+            name = "旁路由 4.14",
+            interfaceName = "wlan0",
+            keepCurrentIpv4 = true,
+            ipv4Gateway = "192.168.1.10",
+            ipv4Dns = "192.168.1.10",
+            ipv6Enabled = true,
+            ipv6Gateway = "fe80::2b:d1ff:fecb:c08f",
+            ipv6Dns = "fe80::2b:d1ff:fecb:c08f",
+        )
+        val skippedScript = GatewayCommandBuilder.buildApplyScript(
+            profile = profile,
+            kernelCapabilities = caps,
+        ).getOrThrow()
+        assertFalse(skippedScript.contains("ndc resolver setnetdns \"\$NETID\""))
+        assertTrue(skippedScript.contains("已自动跳过并使用内核 NAT DNS 重定向"))
+        assertTrue(skippedScript.contains("iptables -t nat -A GWSW_DNS"))
+        assertFalse(skippedScript.contains("ip6tables -t nat -A GWSW_DNS"))
+        assertTrue(skippedScript.contains("检测到内核不支持 ip6tables nat，已自动忽略 IPv6 DNS NAT 重定向"))
+        assertFalse(skippedScript.contains("[WARN] 当前内核不支持 ip6tables nat 表"))
+        val skippedSyntax = shell.executeUnprivileged(listOf("sh", "-n", "-c", skippedScript), timeoutSeconds = 5)
+        assertEquals("Skipped script syntax error: ${skippedSyntax.stderr}", 0, skippedSyntax.exitCode)
+
+        // When IPv6 stack and IPv4 policy routing are unsupported, both sections are skipped cleanly.
+        val minimalCaps = KernelCapabilities(
+            kernelVersion = "4.9.0",
+            hasIpBinary = true,
+            ipv4PolicyRouting = false,
+            ipv6Supported = false,
+            ipv6PolicyRouting = false,
+            ipv4NatSupported = false,
+            ipv6NatSupported = false,
+            ndcSetNetDnsSupported = false,
+            checkedAtMillis = 999L,
+        )
+        val minimalScript = GatewayCommandBuilder.buildApplyScript(
+            profile = profile,
+            kernelCapabilities = minimalCaps,
+        ).getOrThrow()
+        assertTrue(minimalScript.contains("已自动忽略策略路由表写入"))
+        assertTrue(minimalScript.contains("已自动忽略 IPv6 默认网关配置"))
+        assertTrue(minimalScript.contains("已自动忽略 IPv4 DNS NAT 重定向"))
+        assertTrue(minimalScript.contains("已自动忽略 IPv6 DNS NAT 重定向"))
+        assertFalse(minimalScript.contains("ip -6 route replace default"))
+        assertFalse(minimalScript.contains("iptables -t nat -A GWSW_DNS"))
+        val minimalSyntax = shell.executeUnprivileged(listOf("sh", "-n", "-c", minimalScript), timeoutSeconds = 5)
+        assertEquals("Minimal script syntax error: ${minimalSyntax.stderr}", 0, minimalSyntax.exitCode)
+
+        // WifiAutomationCoordinator must ignore skipped ipv6Dns so auto-apply does not loop endlessly.
+        val snapWithoutV6DnsApplied = InterfaceSnapshot(
+            interfaceName = "wlan0",
+            isUp = true,
+            ipv4Address = "192.168.1.64",
+            ipv4Gateway = "192.168.1.10",
+            ipv4DnsServers = listOf("192.168.1.10"),
+            ipv6Gateway = "fe80::2b:d1ff:fecb:c08f",
+            ipv6DnsServers = listOf("fe80::1"),
+            activeDnsOverrideNote = "IPv4 DNS NAT 重定向",
+        )
+        assertFalse(WifiAutomationCoordinator.isProfileActiveOnSnapshot(profile, snapWithoutV6DnsApplied, null))
+        assertTrue(WifiAutomationCoordinator.isProfileActiveOnSnapshot(profile, snapWithoutV6DnsApplied, caps))
+
+        // Still returns false if IPv4 gateway doesn't match.
+        assertFalse(
+            WifiAutomationCoordinator.isProfileActiveOnSnapshot(
+                profile,
+                snapWithoutV6DnsApplied.copy(ipv4Gateway = "192.168.1.1"),
+                caps,
+            ),
+        )
     }
 }
 

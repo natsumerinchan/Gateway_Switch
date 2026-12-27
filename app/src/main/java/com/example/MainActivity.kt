@@ -393,6 +393,7 @@ private fun GatewaySwitchApp(
                                         onSelectBootDelay = viewModel::setBootDelaySeconds,
                                         onPreviewBootScript = viewModel::previewBootScript,
                                         onViewBootLog = viewModel::viewBootLog,
+                                        onCheckKernelCapabilities = viewModel::checkKernelCapabilities,
                                         onOpenAbout = viewModel::openAbout,
                                         modifier = contentModifier,
                                     )

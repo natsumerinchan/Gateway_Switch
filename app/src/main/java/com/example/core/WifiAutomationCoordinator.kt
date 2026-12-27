@@ -82,6 +82,7 @@ object WifiAutomationCoordinator {
     fun isProfileActiveOnSnapshot(
         profile: GatewayProfile,
         snapshot: InterfaceSnapshot,
+        kernelCapabilities: KernelCapabilities? = null,
     ): Boolean {
         if (!snapshot.isUp) return false
         var checkedAny = false
@@ -100,8 +101,11 @@ object WifiAutomationCoordinator {
             }
         }
 
+        val skipV4Dns = kernelCapabilities != null &&
+            kernelCapabilities.shouldSkipNdcSetNetDns &&
+            kernelCapabilities.shouldSkipIpv4Nat
         val expectedV4Dns = IpValidator.parseDnsList(profile.ipv4Dns)
-        if (expectedV4Dns.isNotEmpty()) {
+        if (expectedV4Dns.isNotEmpty() && !skipV4Dns) {
             checkedAny = true
             val actualV4Dns = snapshot.ipv4DnsServers
             val matches = if (snapshot.activeDnsOverrideNote.contains("IPv4 DNS NAT")) {
@@ -112,7 +116,7 @@ object WifiAutomationCoordinator {
             if (!matches) return false
         }
 
-        if (profile.ipv6Enabled) {
+        if (profile.ipv6Enabled && kernelCapabilities?.shouldSkipIpv6 != true) {
             val expectedV6Gw = IpValidator.stripZoneId(profile.ipv6Gateway.trim())
             if (expectedV6Gw.isNotEmpty()) {
                 checkedAny = true
@@ -120,9 +124,12 @@ object WifiAutomationCoordinator {
                 if (!actualV6Gw.equals(expectedV6Gw, ignoreCase = true)) return false
             }
 
+            val skipV6Dns = kernelCapabilities != null &&
+                kernelCapabilities.shouldSkipNdcSetNetDns &&
+                kernelCapabilities.shouldSkipIpv6Nat
             val expectedV6Dns = IpValidator.parseDnsList(profile.ipv6Dns)
                 .map { IpValidator.stripZoneId(it).lowercase() }
-            if (expectedV6Dns.isNotEmpty()) {
+            if (expectedV6Dns.isNotEmpty() && !skipV6Dns) {
                 checkedAny = true
                 val actualV6Dns = snapshot.ipv6DnsServers
                     .map { IpValidator.stripZoneId(it).lowercase() }
@@ -275,8 +282,9 @@ object WifiAutomationCoordinator {
                         lastRandomMacWarnedSsid = null
                     }
 
+                    val kernelCaps = preferences.kernelCapabilities
                     // Verify actual live kernel state instead of trusting stale DB `isLastApplied` across reboots.
-                    if (isProfileActiveOnSnapshot(matchedProfile, targetSnap)) {
+                    if (isProfileActiveOnSnapshot(matchedProfile, targetSnap, kernelCaps)) {
                         if (!matchedProfile.isLastApplied) {
                             repository.markApplied(matchedProfile.id)
                             _events.tryEmit(WifiAutomationEvent.Applied(matchedProfile.id, targetIface, currentSsid))
@@ -302,6 +310,7 @@ object WifiAutomationCoordinator {
                         matchedSsid = currentSsid,
                         targetIface = targetIface,
                         snap = targetSnap,
+                        kernelCapabilities = kernelCaps,
                         rootShell = rootShell,
                         repository = repository,
                     )
@@ -374,6 +383,7 @@ object WifiAutomationCoordinator {
         matchedSsid: String,
         targetIface: String,
         snap: InterfaceSnapshot,
+        kernelCapabilities: KernelCapabilities?,
         rootShell: RootShell,
         repository: GatewayRepository,
     ): WifiEvaluateOutcome {
@@ -386,6 +396,7 @@ object WifiAutomationCoordinator {
             existingIpv4Dns = snap.ipv4DnsServers,
             existingIpv6Dns = snap.ipv6DnsServers,
             overrideInterfaceName = if (isAuto) targetIface else null,
+            kernelCapabilities = kernelCapabilities,
         )
         if (scriptResult.isFailure) return WifiEvaluateOutcome.FAILED
 

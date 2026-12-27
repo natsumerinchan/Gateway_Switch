@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.core.KernelCapabilities
 import com.example.core.NotificationDisplayConfig
 
 class AppPreferences(context: Context) {
@@ -70,6 +71,60 @@ class AppPreferences(context: Context) {
             prefs.edit().putString(KEY_THEME_MODE, value.storageValue).apply()
         }
 
+    var kernelCapabilities: KernelCapabilities?
+        get() {
+            val checkedAt = prefs.getLong(KEY_KERNEL_CHECKED_AT, -1L)
+            if (checkedAt <= 0L) return null
+            return KernelCapabilities(
+                kernelVersion = prefs.getString(KEY_KERNEL_VERSION, "").orEmpty(),
+                hasIpBinary = readTriState(KEY_KERNEL_HAS_IP),
+                ipv4PolicyRouting = readTriState(KEY_KERNEL_IPV4_POLICY),
+                ipv6Supported = readTriState(KEY_KERNEL_IPV6_STACK),
+                ipv6PolicyRouting = readTriState(KEY_KERNEL_IPV6_POLICY),
+                ipv4NatSupported = readTriState(KEY_KERNEL_IPV4_NAT),
+                ipv6NatSupported = readTriState(KEY_KERNEL_IPV6_NAT),
+                ndcSetNetDnsSupported = readTriState(KEY_KERNEL_NDC_SETNETDNS),
+                checkedAtMillis = checkedAt,
+            )
+        }
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) {
+                editor.remove(KEY_KERNEL_CHECKED_AT)
+                    .remove(KEY_KERNEL_VERSION)
+                    .remove(KEY_KERNEL_HAS_IP)
+                    .remove(KEY_KERNEL_IPV4_POLICY)
+                    .remove(KEY_KERNEL_IPV6_STACK)
+                    .remove(KEY_KERNEL_IPV6_POLICY)
+                    .remove(KEY_KERNEL_IPV4_NAT)
+                    .remove(KEY_KERNEL_IPV6_NAT)
+                    .remove(KEY_KERNEL_NDC_SETNETDNS)
+            } else {
+                editor.putLong(KEY_KERNEL_CHECKED_AT, value.checkedAtMillis ?: System.currentTimeMillis())
+                    .putString(KEY_KERNEL_VERSION, value.kernelVersion)
+                    .putInt(KEY_KERNEL_HAS_IP, toTriState(value.hasIpBinary))
+                    .putInt(KEY_KERNEL_IPV4_POLICY, toTriState(value.ipv4PolicyRouting))
+                    .putInt(KEY_KERNEL_IPV6_STACK, toTriState(value.ipv6Supported))
+                    .putInt(KEY_KERNEL_IPV6_POLICY, toTriState(value.ipv6PolicyRouting))
+                    .putInt(KEY_KERNEL_IPV4_NAT, toTriState(value.ipv4NatSupported))
+                    .putInt(KEY_KERNEL_IPV6_NAT, toTriState(value.ipv6NatSupported))
+                    .putInt(KEY_KERNEL_NDC_SETNETDNS, toTriState(value.ndcSetNetDnsSupported))
+            }
+            editor.apply()
+        }
+
+    private fun readTriState(key: String): Boolean? = when (prefs.getInt(key, TRI_UNKNOWN)) {
+        TRI_TRUE -> true
+        TRI_FALSE -> false
+        else -> null
+    }
+
+    private fun toTriState(value: Boolean?): Int = when (value) {
+        true -> TRI_TRUE
+        false -> TRI_FALSE
+        null -> TRI_UNKNOWN
+    }
+
     companion object {
         private const val PREFS_NAME = "gateway_switch_prefs"
         private const val KEY_AUTO_APPLY_ON_BOOT = "auto_apply_on_boot"
@@ -88,6 +143,18 @@ class AppPreferences(context: Context) {
         private const val KEY_NOTIFY_SHOW_AUTO_PROFILE = "notify_show_auto_profile"
         private const val KEY_NOTIFY_SHOW_UPDATED_TIME = "notify_show_updated_time"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_KERNEL_CHECKED_AT = "kernel_checked_at"
+        private const val KEY_KERNEL_VERSION = "kernel_version"
+        private const val KEY_KERNEL_HAS_IP = "kernel_has_ip"
+        private const val KEY_KERNEL_IPV4_POLICY = "kernel_ipv4_policy"
+        private const val KEY_KERNEL_IPV6_STACK = "kernel_ipv6_stack"
+        private const val KEY_KERNEL_IPV6_POLICY = "kernel_ipv6_policy"
+        private const val KEY_KERNEL_IPV4_NAT = "kernel_ipv4_nat"
+        private const val KEY_KERNEL_IPV6_NAT = "kernel_ipv6_nat"
+        private const val KEY_KERNEL_NDC_SETNETDNS = "kernel_ndc_setnetdns"
+        private const val TRI_UNKNOWN = -1
+        private const val TRI_FALSE = 0
+        private const val TRI_TRUE = 1
         const val DEFAULT_DELAY_SECONDS = 15
         const val MIN_DELAY_SECONDS = 5
         const val MAX_DELAY_SECONDS = 120

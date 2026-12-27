@@ -94,6 +94,7 @@ object GatewayCommandBuilder {
         existingIpv4Dns: List<String> = emptyList(),
         existingIpv6Dns: List<String> = emptyList(),
         overrideInterfaceName: String? = null,
+        kernelCapabilities: KernelCapabilities? = null,
     ): Result<String> {
         val errors = IpValidator.validateProfileMessages(profile)
         if (errors.isNotEmpty()) {
@@ -210,6 +211,7 @@ object GatewayCommandBuilder {
                 profile = profile,
                 v4Gw = v4Gw,
                 v6Gw = v6Gw,
+                kernelCapabilities = kernelCapabilities,
             )
             if (allDns.isNotEmpty()) {
                 appendNdcDnsLines(
@@ -222,6 +224,7 @@ object GatewayCommandBuilder {
                     v4Dns = v4Dns,
                     v6Dns = v6Dns,
                     setNeedNatFlag = true,
+                    kernelCapabilities = kernelCapabilities,
                 )
             }
             lines += "done"
@@ -237,6 +240,7 @@ object GatewayCommandBuilder {
                     profileV4Dns = profileV4Dns,
                     profileV6Dns = profileV6Dns,
                     v4Dns = v4Dns,
+                    kernelCapabilities = kernelCapabilities,
                 )
                 lines += "fi"
                 lines += "PDNS_MODE=\"\$(settings get global private_dns_mode 2>/dev/null || echo off)\""
@@ -295,6 +299,7 @@ object GatewayCommandBuilder {
             profile = profile,
             v4Gw = v4Gw,
             v6Gw = v6Gw,
+            kernelCapabilities = kernelCapabilities,
         )
         if (allDns.isNotEmpty()) {
             appendNdcDnsLines(
@@ -307,6 +312,7 @@ object GatewayCommandBuilder {
                 v4Dns = v4Dns,
                 v6Dns = v6Dns,
                 setNeedNatFlag = false,
+                kernelCapabilities = kernelCapabilities,
             )
             lines += "if [ \"\$DNS_DONE\" -eq 0 ]; then"
             appendNatDnsLines(
@@ -315,6 +321,7 @@ object GatewayCommandBuilder {
                 profileV4Dns = profileV4Dns,
                 profileV6Dns = profileV6Dns,
                 v4Dns = v4Dns,
+                kernelCapabilities = kernelCapabilities,
             )
             lines += "fi"
             lines += ""
@@ -337,6 +344,7 @@ object GatewayCommandBuilder {
         profile: GatewayProfile,
         v4Gw: String,
         v6Gw: String,
+        kernelCapabilities: KernelCapabilities? = null,
     ) {
         lines += "${indent}ALL_TABLES=\"\$(find_tables | tr '\\n' ' ' | sed 's/ *\$//')\""
         lines += "${indent}TABLE=\"\$(echo \"\$ALL_TABLES\" | awk '{print \$1}')\""
@@ -488,46 +496,50 @@ object GatewayCommandBuilder {
             lines += "${indent}  fi"
             lines += "${indent}fi"
 
-            lines += "${indent}for TBL in \$ALL_TABLES; do"
-            lines += "${indent}  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
-            if (subnetCidr != null && staticIp != null) {
-                lines += "${indent}  ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' table \"\$TBL\" 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
+            if (kernelCapabilities?.shouldSkipIpv4PolicyTables == true) {
+                lines += "${indent}echo \"[INFO] 检测到内核不支持 IPv4 策略路由，已自动忽略策略路由表写入\""
+            } else {
+                lines += "${indent}for TBL in \$ALL_TABLES; do"
+                lines += "${indent}  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
+                if (subnetCidr != null && staticIp != null) {
+                    lines += "${indent}  ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' table \"\$TBL\" 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
+                }
+                lines += "${indent}  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
+                lines += "${indent}  TARGET_TBL=\"\$TBL\""
+                lines += "${indent}  ROUTE4_ERR=\"\""
+                lines += "${indent}  if ! ip -4 route replace default via '$v4Gw' dev \$IFACE metric 100 table \"\$TBL\" 2>/dev/null; then"
+                lines += "${indent}    if ! ip -4 route replace default via '$v4Gw' dev \$IFACE metric 100 onlink table \"\$TBL\" 2>/dev/null; then"
+                lines += "${indent}      if ! ip -4 route replace default via '$v4Gw' dev \$IFACE onlink table \"\$TBL\" 2>/dev/null; then"
+                lines += "${indent}        if ! try_v4_gw_in_table \"\$TBL\"; then"
+                lines += "${indent}          TBL_ID=\"\$(resolve_table_id \"\$TBL\")\""
+                lines += "${indent}          if [ -n \"\$TBL_ID\" ] && [ \"\$TBL_ID\" != \"\$TBL\" ] && try_v4_gw_in_table \"\$TBL_ID\"; then"
+                lines += "${indent}            TARGET_TBL=\"\$TBL_ID\""
+                lines += "${indent}          elif [ \"\$TBL\" != \"\$IFACE\" ] && try_v4_gw_in_table \"\$IFACE\"; then"
+                lines += "${indent}            TARGET_TBL=\"\$IFACE\""
+                lines += "${indent}          else"
+                lines += "${indent}            echo \"[WARN] 无法写入 IPv4 策略路由表 \$TBL: \${ROUTE4_ERR:-请确认 /system/bin/ip 可用}\""
+                lines += "${indent}            TARGET_TBL=\"\""
+                lines += "${indent}          fi"
+                lines += "${indent}        fi"
+                lines += "${indent}      fi"
+                lines += "${indent}    fi"
+                lines += "${indent}  fi"
+                lines += "${indent}  if [ -n \"\$TARGET_TBL\" ]; then"
+                lines += "${indent}    # 清理该策略路由表中残留的其他默认网关（防止不同 metric 的旧主路由抢占 APP fwmark 流量）"
+                lines += "${indent}    for OLD_GW in \$(ip -4 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"via\") print \$(i+1)}'); do"
+                lines += "${indent}      if [ \"\$OLD_GW\" != '$v4Gw' ]; then"
+                lines += "${indent}        ip -4 route del default via \"\$OLD_GW\" dev \$IFACE table \"\$TARGET_TBL\" 2>/dev/null || true"
+                lines += "${indent}      fi"
+                lines += "${indent}    done"
+                lines += "${indent}    CUR_TBL_GW4=\"\$(ip -4 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | tr '\\n' '; ')\""
+                lines += "${indent}    if [ -n \"\$CUR_TBL_GW4\" ]; then"
+                lines += "${indent}      echo \"[OK] 策略路由表 \$TARGET_TBL (APP/fwmark): \$CUR_TBL_GW4\""
+                lines += "${indent}    else"
+                lines += "${indent}      echo \"[WARN] 策略路由表 \$TARGET_TBL (APP/fwmark): 未获取到\""
+                lines += "${indent}    fi"
+                lines += "${indent}  fi"
+                lines += "${indent}done"
             }
-            lines += "${indent}  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
-            lines += "${indent}  TARGET_TBL=\"\$TBL\""
-            lines += "${indent}  ROUTE4_ERR=\"\""
-            lines += "${indent}  if ! ip -4 route replace default via '$v4Gw' dev \$IFACE metric 100 table \"\$TBL\" 2>/dev/null; then"
-            lines += "${indent}    if ! ip -4 route replace default via '$v4Gw' dev \$IFACE metric 100 onlink table \"\$TBL\" 2>/dev/null; then"
-            lines += "${indent}      if ! ip -4 route replace default via '$v4Gw' dev \$IFACE onlink table \"\$TBL\" 2>/dev/null; then"
-            lines += "${indent}        if ! try_v4_gw_in_table \"\$TBL\"; then"
-            lines += "${indent}          TBL_ID=\"\$(resolve_table_id \"\$TBL\")\""
-            lines += "${indent}          if [ -n \"\$TBL_ID\" ] && [ \"\$TBL_ID\" != \"\$TBL\" ] && try_v4_gw_in_table \"\$TBL_ID\"; then"
-            lines += "${indent}            TARGET_TBL=\"\$TBL_ID\""
-            lines += "${indent}          elif [ \"\$TBL\" != \"\$IFACE\" ] && try_v4_gw_in_table \"\$IFACE\"; then"
-            lines += "${indent}            TARGET_TBL=\"\$IFACE\""
-            lines += "${indent}          else"
-            lines += "${indent}            echo \"[WARN] 无法写入 IPv4 策略路由表 \$TBL: \${ROUTE4_ERR:-请确认 /system/bin/ip 可用}\""
-            lines += "${indent}            TARGET_TBL=\"\""
-            lines += "${indent}          fi"
-            lines += "${indent}        fi"
-            lines += "${indent}      fi"
-            lines += "${indent}    fi"
-            lines += "${indent}  fi"
-            lines += "${indent}  if [ -n \"\$TARGET_TBL\" ]; then"
-            lines += "${indent}    # 清理该策略路由表中残留的其他默认网关（防止不同 metric 的旧主路由抢占 APP fwmark 流量）"
-            lines += "${indent}    for OLD_GW in \$(ip -4 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"via\") print \$(i+1)}'); do"
-            lines += "${indent}      if [ \"\$OLD_GW\" != '$v4Gw' ]; then"
-            lines += "${indent}        ip -4 route del default via \"\$OLD_GW\" dev \$IFACE table \"\$TARGET_TBL\" 2>/dev/null || true"
-            lines += "${indent}      fi"
-            lines += "${indent}    done"
-            lines += "${indent}    CUR_TBL_GW4=\"\$(ip -4 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | tr '\\n' '; ')\""
-            lines += "${indent}    if [ -n \"\$CUR_TBL_GW4\" ]; then"
-            lines += "${indent}      echo \"[OK] 策略路由表 \$TARGET_TBL (APP/fwmark): \$CUR_TBL_GW4\""
-            lines += "${indent}    else"
-            lines += "${indent}      echo \"[WARN] 策略路由表 \$TARGET_TBL (APP/fwmark): 未获取到\""
-            lines += "${indent}    fi"
-            lines += "${indent}  fi"
-            lines += "${indent}done"
             lines += "${indent}CUR_MAIN_GW4=\"\$(ip -4 route show table main dev \$IFACE default 2>/dev/null | head -n1)\""
             lines += "${indent}if [ -n \"\$CUR_MAIN_GW4\" ]; then"
             lines += "${indent}  echo \"[OK] 主路由表 main (终端/无标记): \$CUR_MAIN_GW4\""
@@ -538,7 +550,11 @@ object GatewayCommandBuilder {
         }
 
         // Step 3: IPv6 gateway (metric 100 + pref high with Linux 4.14 add/no-pref/numeric-ID/EEXIST fallbacks)
-        if (v6Gw.isNotEmpty()) {
+        if (v6Gw.isNotEmpty() && kernelCapabilities?.shouldSkipIpv6 == true) {
+            lines += "${indent}# 3. 检测到内核不支持 IPv6，自动忽略 IPv6 默认网关配置"
+            lines += "${indent}echo \"[INFO] 检测到内核不支持 IPv6，已自动忽略 IPv6 默认网关配置\""
+            lines += ""
+        } else if (v6Gw.isNotEmpty()) {
             lines += "${indent}# 3. 配置 IPv6 默认网关（优先写入 metric 100 pref high；兼容 Linux 4.14 不支持 IPv6 onlink 或 replace 返回异常的情况）"
             lines += "${indent}try_v6_gw_in_table() {"
             lines += "${indent}  _T=\"\$1\""
@@ -584,36 +600,40 @@ object GatewayCommandBuilder {
             lines += "${indent}  fi"
             lines += "${indent}fi"
             lines += "${indent}ip -6 route del default via '$v6Gw' dev \$IFACE metric 1024 2>/dev/null || true"
-            lines += "${indent}for TBL in \$ALL_TABLES; do"
-            lines += "${indent}  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
-            lines += "${indent}  TARGET_TBL=\"\$TBL\""
-            lines += "${indent}  ROUTE6_ERR=\"\""
-            lines += "${indent}  TBL_ID=\"\$(resolve_table_id \"\$TBL\")\""
-            lines += "${indent}  if ! try_v6_gw_in_table \"\$TBL\"; then"
-            lines += "${indent}    if [ -n \"\$TBL_ID\" ] && [ \"\$TBL_ID\" != \"\$TBL\" ] && try_v6_gw_in_table \"\$TBL_ID\"; then"
-            lines += "${indent}      TARGET_TBL=\"\$TBL_ID\""
-            lines += "${indent}    elif [ \"\$TBL\" != \"\$IFACE\" ] && try_v6_gw_in_table \"\$IFACE\"; then"
-            lines += "${indent}      TARGET_TBL=\"\$IFACE\""
-            lines += "${indent}    else"
-            lines += "${indent}      echo \"[WARN] 无法写入 IPv6 策略路由表 \$TBL (id=\${TBL_ID:-none}, ifindex=\${IF_IDX:-unknown}): \${ROUTE6_ERR:-未知错误}（若主路由表 main 成功，可能是 4.14 内核未启用或限制了独立 IPv6 策略表）\""
-            lines += "${indent}      TARGET_TBL=\"\""
-            lines += "${indent}    fi"
-            lines += "${indent}  fi"
-            lines += "${indent}  if [ -n \"\$TARGET_TBL\" ]; then"
-            lines += "${indent}    ip -6 route del default via '$v6Gw' dev \$IFACE metric 1024 table \"\$TARGET_TBL\" 2>/dev/null || true"
-            lines += "${indent}    for OLD_GW6 in \$(ip -6 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"via\") print \$(i+1)}'); do"
-            lines += "${indent}      if [ \"\$OLD_GW6\" != '$v6Gw' ]; then"
-            lines += "${indent}        ip -6 route del default via \"\$OLD_GW6\" dev \$IFACE table \"\$TARGET_TBL\" 2>/dev/null || true"
-            lines += "${indent}      fi"
-            lines += "${indent}    done"
-            lines += "${indent}    CUR_TBL_GW6=\"\$(ip -6 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | tr '\\n' '; ')\""
-            lines += "${indent}    if [ -n \"\$CUR_TBL_GW6\" ]; then"
-            lines += "${indent}      echo \"[OK] IPv6 策略路由表 \$TARGET_TBL: \$CUR_TBL_GW6\""
-            lines += "${indent}    else"
-            lines += "${indent}      echo \"[WARN] IPv6 策略路由表 \$TARGET_TBL: 未获取到\""
-            lines += "${indent}    fi"
-            lines += "${indent}  fi"
-            lines += "${indent}done"
+            if (kernelCapabilities?.shouldSkipIpv6PolicyTables == true) {
+                lines += "${indent}echo \"[INFO] 检测到内核不支持 IPv6 策略路由，已自动忽略 IPv6 策略路由表写入\""
+            } else {
+                lines += "${indent}for TBL in \$ALL_TABLES; do"
+                lines += "${indent}  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
+                lines += "${indent}  TARGET_TBL=\"\$TBL\""
+                lines += "${indent}  ROUTE6_ERR=\"\""
+                lines += "${indent}  TBL_ID=\"\$(resolve_table_id \"\$TBL\")\""
+                lines += "${indent}  if ! try_v6_gw_in_table \"\$TBL\"; then"
+                lines += "${indent}    if [ -n \"\$TBL_ID\" ] && [ \"\$TBL_ID\" != \"\$TBL\" ] && try_v6_gw_in_table \"\$TBL_ID\"; then"
+                lines += "${indent}      TARGET_TBL=\"\$TBL_ID\""
+                lines += "${indent}    elif [ \"\$TBL\" != \"\$IFACE\" ] && try_v6_gw_in_table \"\$IFACE\"; then"
+                lines += "${indent}      TARGET_TBL=\"\$IFACE\""
+                lines += "${indent}    else"
+                lines += "${indent}      echo \"[WARN] 无法写入 IPv6 策略路由表 \$TBL (id=\${TBL_ID:-none}, ifindex=\${IF_IDX:-unknown}): \${ROUTE6_ERR:-未知错误}（若主路由表 main 成功，可能是 4.14 内核未启用或限制了独立 IPv6 策略表）\""
+                lines += "${indent}      TARGET_TBL=\"\""
+                lines += "${indent}    fi"
+                lines += "${indent}  fi"
+                lines += "${indent}  if [ -n \"\$TARGET_TBL\" ]; then"
+                lines += "${indent}    ip -6 route del default via '$v6Gw' dev \$IFACE metric 1024 table \"\$TARGET_TBL\" 2>/dev/null || true"
+                lines += "${indent}    for OLD_GW6 in \$(ip -6 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if(\$i==\"via\") print \$(i+1)}'); do"
+                lines += "${indent}      if [ \"\$OLD_GW6\" != '$v6Gw' ]; then"
+                lines += "${indent}        ip -6 route del default via \"\$OLD_GW6\" dev \$IFACE table \"\$TARGET_TBL\" 2>/dev/null || true"
+                lines += "${indent}      fi"
+                lines += "${indent}    done"
+                lines += "${indent}    CUR_TBL_GW6=\"\$(ip -6 route show table \"\$TARGET_TBL\" dev \$IFACE default 2>/dev/null | tr '\\n' '; ')\""
+                lines += "${indent}    if [ -n \"\$CUR_TBL_GW6\" ]; then"
+                lines += "${indent}      echo \"[OK] IPv6 策略路由表 \$TARGET_TBL: \$CUR_TBL_GW6\""
+                lines += "${indent}    else"
+                lines += "${indent}      echo \"[WARN] IPv6 策略路由表 \$TARGET_TBL: 未获取到\""
+                lines += "${indent}    fi"
+                lines += "${indent}  fi"
+                lines += "${indent}done"
+            }
             lines += "${indent}CUR_MAIN_GW6=\"\$(ip -6 route show table main dev \$IFACE default 2>/dev/null | head -n1)\""
             lines += "${indent}if [ -n \"\$CUR_MAIN_GW6\" ]; then"
             lines += "${indent}  echo \"[OK] IPv6 主路由表 main: \$CUR_MAIN_GW6\""
@@ -634,6 +654,7 @@ object GatewayCommandBuilder {
         v4Dns: List<String>,
         v6Dns: List<String>,
         setNeedNatFlag: Boolean,
+        kernelCapabilities: KernelCapabilities? = null,
     ) {
         val dnsArgs = allDns.joinToString(" ") { "'$it'" }
         lines += "${indent}# 4. 更新 DNS（优先尝试 ndc resolver；Android 10+ 移除该命令后自动改用 NAT 53 端口重定向）"
@@ -653,25 +674,29 @@ object GatewayCommandBuilder {
         lines += "${indent}  ')\""
         lines += "${indent}fi"
         lines += "${indent}DNS_DONE=0"
-        lines += "${indent}if [ -n \"\$NETID\" ] && command -v ndc >/dev/null 2>&1; then"
-        lines += "${indent}  if NDC_OUT=\"\$(ndc resolver setnetdns \"\$NETID\" \"\" $dnsArgs 2>&1)\"; then"
-        lines += "${indent}    case \"\$NDC_OUT\" in"
-        lines += "${indent}      400*|500*)"
-        lines += "${indent}        echo \"[INFO] 系统 ndc 不支持 resolver setnetdns (\$NDC_OUT)，切换至内核 NAT DNS 重定向\""
-        lines += "${indent}        ;;"
-        lines += "${indent}      *)"
-        lines += "${indent}        ndc resolver flushnet \"\$NETID\" >/dev/null 2>&1 || true"
-        lines += "${indent}        # 清理此前遗留的 NAT 重定向避免覆盖 ndc 设置"
-        lines += "${indent}        iptables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
-        lines += "${indent}        ip6tables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
-        lines += "${indent}        echo \"[OK] ndc DNS 已更新 (netId=\$NETID): ${allDns.joinToString(", ")}\""
-        lines += "${indent}        DNS_DONE=1"
-        lines += "${indent}        ;;"
-        lines += "${indent}    esac"
-        lines += "${indent}  else"
-        lines += "${indent}    echo \"[INFO] ndc 调用失败，切换至内核 NAT DNS 重定向\""
-        lines += "${indent}  fi"
-        lines += "${indent}fi"
+        if (kernelCapabilities?.shouldSkipNdcSetNetDns == true) {
+            lines += "${indent}echo \"[INFO] 检测到系统不支持 ndc resolver setnetdns，已自动跳过并使用内核 NAT DNS 重定向\""
+        } else {
+            lines += "${indent}if [ -n \"\$NETID\" ] && command -v ndc >/dev/null 2>&1; then"
+            lines += "${indent}  if NDC_OUT=\"\$(ndc resolver setnetdns \"\$NETID\" \"\" $dnsArgs 2>&1)\"; then"
+            lines += "${indent}    case \"\$NDC_OUT\" in"
+            lines += "${indent}      400*|500*)"
+            lines += "${indent}        echo \"[INFO] 系统 ndc 不支持 resolver setnetdns (\$NDC_OUT)，切换至内核 NAT DNS 重定向\""
+            lines += "${indent}        ;;"
+            lines += "${indent}      *)"
+            lines += "${indent}        ndc resolver flushnet \"\$NETID\" >/dev/null 2>&1 || true"
+            lines += "${indent}        # 清理此前遗留的 NAT 重定向避免覆盖 ndc 设置"
+            lines += "${indent}        iptables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
+            lines += "${indent}        ip6tables -t nat -D OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || true"
+            lines += "${indent}        echo \"[OK] ndc DNS 已更新 (netId=\$NETID): ${allDns.joinToString(", ")}\""
+            lines += "${indent}        DNS_DONE=1"
+            lines += "${indent}        ;;"
+            lines += "${indent}    esac"
+            lines += "${indent}  else"
+            lines += "${indent}    echo \"[INFO] ndc 调用失败，切换至内核 NAT DNS 重定向\""
+            lines += "${indent}  fi"
+            lines += "${indent}fi"
+        }
         if (setNeedNatFlag) {
             lines += "${indent}if [ \"\$DNS_DONE\" -eq 0 ]; then NEED_NAT_DNS=1; fi"
         }
@@ -684,38 +709,49 @@ object GatewayCommandBuilder {
         profileV4Dns: List<String>,
         profileV6Dns: List<String>,
         v4Dns: List<String>,
+        kernelCapabilities: KernelCapabilities? = null,
     ) {
         lines += "${indent}# 使用独立链 $NAT_CHAIN_NAME 将本机 DNS 查询 (UDP/TCP 53) 重定向到目标 DNS，恢复 DHCP 时自动卸载"
         lines += "${indent}DNS_ERR=0"
         if (profileV4Dns.isNotEmpty() || v4Dns.isNotEmpty()) {
-            val primaryV4Dns = (profileV4Dns.ifEmpty { v4Dns }).first()
-            lines += "${indent}if command -v iptables >/dev/null 2>&1; then"
-            lines += "${indent}  iptables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
-            lines += "${indent}  iptables -t nat -F $NAT_CHAIN_NAME"
-            lines += "${indent}  iptables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || iptables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
-            lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -d '$primaryV4Dns' -j RETURN"
-            lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
-            lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
-            lines += "${indent}  echo \"[OK] IPv4 DNS NAT 重定向已启用 -> $primaryV4Dns:53\""
-            lines += "${indent}else"
-            lines += "${indent}  echo \"[WARN] 缺少 iptables 命令，无法启用 IPv4 DNS 重定向\""
-            lines += "${indent}  DNS_ERR=1"
-            lines += "${indent}fi"
+            if (kernelCapabilities?.shouldSkipIpv4Nat == true) {
+                lines += "${indent}echo \"[INFO] 检测到内核不支持 iptables nat，已自动忽略 IPv4 DNS NAT 重定向\""
+            } else {
+                val primaryV4Dns = (profileV4Dns.ifEmpty { v4Dns }).first()
+                lines += "${indent}if command -v iptables >/dev/null 2>&1; then"
+                lines += "${indent}  iptables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
+                lines += "${indent}  iptables -t nat -F $NAT_CHAIN_NAME"
+                lines += "${indent}  iptables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || iptables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
+                lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -d '$primaryV4Dns' -j RETURN"
+                lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
+                lines += "${indent}  iptables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '$primaryV4Dns:53'"
+                lines += "${indent}  echo \"[OK] IPv4 DNS NAT 重定向已启用 -> $primaryV4Dns:53\""
+                lines += "${indent}else"
+                lines += "${indent}  echo \"[WARN] 缺少 iptables 命令，无法启用 IPv4 DNS 重定向\""
+                lines += "${indent}  DNS_ERR=1"
+                lines += "${indent}fi"
+            }
         }
         if (profileV6Dns.isNotEmpty()) {
-            val primaryV6Dns = IpValidator.stripZoneId(profileV6Dns.first())
-            lines += "${indent}if command -v ip6tables >/dev/null 2>&1 && ip6tables -t nat -L OUTPUT >/dev/null 2>&1; then"
-            lines += "${indent}  ip6tables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
-            lines += "${indent}  ip6tables -t nat -F $NAT_CHAIN_NAME"
-            lines += "${indent}  ip6tables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || ip6tables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
-            lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -d '$primaryV6Dns' -j RETURN"
-            lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
-            lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
-            lines += "${indent}  echo \"[OK] IPv6 DNS NAT 重定向已启用 -> [$primaryV6Dns]:53\""
-            lines += "${indent}else"
-            lines += "${indent}  echo \"[WARN] 当前内核不支持 ip6tables nat 表，无法重定向 IPv6 DNS；请优先使用 IPv4 DNS 或在系统设置中修改\""
-            lines += "${indent}  DNS_ERR=1"
-            lines += "${indent}fi"
+            if (kernelCapabilities?.shouldSkipIpv6 == true) {
+                lines += "${indent}echo \"[INFO] 检测到内核不支持 IPv6，已自动忽略 IPv6 DNS NAT 重定向\""
+            } else if (kernelCapabilities?.shouldSkipIpv6Nat == true) {
+                lines += "${indent}echo \"[INFO] 检测到内核不支持 ip6tables nat，已自动忽略 IPv6 DNS NAT 重定向\""
+            } else {
+                val primaryV6Dns = IpValidator.stripZoneId(profileV6Dns.first())
+                lines += "${indent}if command -v ip6tables >/dev/null 2>&1 && ip6tables -t nat -L OUTPUT >/dev/null 2>&1; then"
+                lines += "${indent}  ip6tables -t nat -N $NAT_CHAIN_NAME 2>/dev/null || true"
+                lines += "${indent}  ip6tables -t nat -F $NAT_CHAIN_NAME"
+                lines += "${indent}  ip6tables -t nat -C OUTPUT -j $NAT_CHAIN_NAME 2>/dev/null || ip6tables -t nat -I OUTPUT 1 -j $NAT_CHAIN_NAME"
+                lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -d '$primaryV6Dns' -j RETURN"
+                lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -p udp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
+                lines += "${indent}  ip6tables -t nat -A $NAT_CHAIN_NAME -p tcp --dport 53 -j DNAT --to-destination '[$primaryV6Dns]:53'"
+                lines += "${indent}  echo \"[OK] IPv6 DNS NAT 重定向已启用 -> [$primaryV6Dns]:53\""
+                lines += "${indent}else"
+                lines += "${indent}  echo \"[WARN] 当前内核不支持 ip6tables nat 表，无法重定向 IPv6 DNS；请优先使用 IPv4 DNS 或在系统设置中修改\""
+                lines += "${indent}  DNS_ERR=1"
+                lines += "${indent}fi"
+            }
         }
         lines += "${indent}if [ \"\$DNS_ERR\" -ne 0 ]; then"
         lines += "${indent}  echo \"[WARN] 部分 DNS 规则未能写入，详见上方提示\""
