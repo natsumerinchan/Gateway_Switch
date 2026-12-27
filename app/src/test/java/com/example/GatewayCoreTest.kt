@@ -8,6 +8,8 @@ import com.example.core.IpValidator
 import com.example.core.Ipv6AddressScope
 import com.example.core.KernelCapabilities
 import com.example.core.KernelCapabilityChecker
+import com.example.core.KernelCapabilityKey
+import com.example.core.KernelConfigValueState
 import com.example.core.MacAddressMode
 import com.example.core.MonitorNotificationFormatter
 import com.example.core.MonitorNotificationStrings
@@ -1315,17 +1317,34 @@ class GatewayCoreTest {
 
         val sampleOutput = """
             KERNEL_VERSION=4.14.186+
+            CONFIG_SOURCE=/proc/config.gz
+            CFG:CONFIG_IP_ADVANCED_ROUTER=y
+            CFG:CONFIG_IP_MULTIPLE_TABLES=y
+            CFG:CONFIG_IPV6=y
+            CFG:CONFIG_IPV6_MULTIPLE_TABLES=y
+            CFG:CONFIG_NF_NAT=m
+            CFG:CONFIG_IP_NF_NAT=y
+            CFG:CONFIG_IP6_NF_NAT=n
             HAS_IP=1
+            DETAIL:has_ip=/system/bin/ip | ip utility, iproute2-ss180129
             IPV4_POLICY=1
+            DETAIL:ipv4_policy=ip rule show ok (14 rules)
             IPV6_STACK=1
+            DETAIL:ipv6_stack=/proc/net/if_inet6 present (4 addr)
             IPV6_POLICY=1
+            DETAIL:ipv6_policy=ip -6 rule show ok (14 rules)
             IPV4_NAT=1
+            DETAIL:ipv4_nat=iptables v1.8.4 (legacy) | nat OUTPUT ok
             IPV6_NAT=0
+            DETAIL:ipv6_nat=ip6tables v1.8.4 (legacy): can't initialize ip6tables table `nat': Table does not exist
             NDC_SETNETDNS=0
+            DETAIL:ndc_setnetdns=SDK=30 | /system/bin/ndc | 500 0 Command not recognized
             MALFORMED_LINE
         """.trimIndent()
         val caps = KernelCapabilityChecker.parseProbeOutput(sampleOutput, checkedAtMillis = 123456L)
         assertEquals("4.14.186+", caps.kernelVersion)
+        assertEquals("/proc/config.gz", caps.configSource)
+        assertTrue(caps.hasKernelConfigData)
         assertEquals(true, caps.hasIpBinary)
         assertEquals(true, caps.ipv4PolicyRouting)
         assertEquals(true, caps.ipv6Supported)
@@ -1339,6 +1358,20 @@ class GatewayCoreTest {
         assertTrue(caps.shouldSkipNdcSetNetDns)
         assertFalse(caps.shouldSkipIpv4Nat)
         assertFalse(caps.shouldSkipIpv6)
+
+        val v6NatConfigs = caps.configEntriesFor(KernelCapabilityKey.IPV6_NAT).associateBy { it.name }
+        assertEquals(KernelConfigValueState.BUILT_IN, v6NatConfigs["CONFIG_IPV6"]?.state)
+        assertEquals("CONFIG_IPV6=y", v6NatConfigs["CONFIG_IPV6"]?.formatDisplayLine())
+        assertEquals(KernelConfigValueState.MODULE, v6NatConfigs["CONFIG_NF_NAT"]?.state)
+        assertEquals("CONFIG_NF_NAT=m", v6NatConfigs["CONFIG_NF_NAT"]?.formatDisplayLine())
+        assertEquals(KernelConfigValueState.NOT_SET, v6NatConfigs["CONFIG_IP6_NF_NAT"]?.state)
+        assertEquals("# CONFIG_IP6_NF_NAT is not set", v6NatConfigs["CONFIG_IP6_NF_NAT"]?.formatDisplayLine())
+        assertEquals(KernelConfigValueState.UNKNOWN, v6NatConfigs["CONFIG_NF_NAT_IPV6"]?.state)
+        assertEquals(
+            "SDK=30 | /system/bin/ndc | 500 0 Command not recognized",
+            caps.probeDetailFor(KernelCapabilityKey.NDC_SETNETDNS),
+        )
+        assertTrue(caps.probeDetailFor(KernelCapabilityKey.IPV6_NAT).contains("Table does not exist"))
 
         val profile = GatewayProfile(
             name = "旁路由 4.14",

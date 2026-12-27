@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Memory
@@ -51,19 +54,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.core.KernelCapabilities
+import com.example.core.KernelCapabilityChecker
+import com.example.core.KernelCapabilityKey
+import com.example.core.KernelConfigEntry
+import com.example.core.KernelConfigValueState
 import com.example.core.MonitorNotificationFormatter
 import com.example.core.MonitorNotificationStrings
 import com.example.core.NotificationDisplayConfig
@@ -908,6 +920,50 @@ private fun KernelCapabilitiesCard(
     val checkedAtText = remember(capabilities?.checkedAtMillis) {
         capabilities?.checkedAtMillis?.let { timeFormatter.format(Date(it)) }
     }
+    var expandedKeys by remember { mutableStateOf<Set<KernelCapabilityKey>>(emptySet()) }
+    val configSourceLabel = remember(capabilities?.configSource) {
+        val raw = capabilities?.configSource.orEmpty()
+        raw.takeIf { it.isNotBlank() && it != KernelCapabilityChecker.CONFIG_SOURCE_UNAVAILABLE }
+    }
+
+    val items = listOf(
+        Triple(
+            KernelCapabilityKey.HAS_IP,
+            R.string.settings_kernel_item_ip_title,
+            R.string.settings_kernel_item_ip_desc,
+        ),
+        Triple(
+            KernelCapabilityKey.IPV4_POLICY,
+            R.string.settings_kernel_item_v4_policy_title,
+            R.string.settings_kernel_item_v4_policy_desc,
+        ),
+        Triple(
+            KernelCapabilityKey.IPV6_STACK,
+            R.string.settings_kernel_item_v6_stack_title,
+            R.string.settings_kernel_item_v6_stack_desc,
+        ),
+        Triple(
+            KernelCapabilityKey.IPV6_POLICY,
+            R.string.settings_kernel_item_v6_policy_title,
+            R.string.settings_kernel_item_v6_policy_desc,
+        ),
+        Triple(
+            KernelCapabilityKey.IPV4_NAT,
+            R.string.settings_kernel_item_v4_nat_title,
+            R.string.settings_kernel_item_v4_nat_desc,
+        ),
+        Triple(
+            KernelCapabilityKey.IPV6_NAT,
+            R.string.settings_kernel_item_v6_nat_title,
+            R.string.settings_kernel_item_v6_nat_desc,
+        ),
+        Triple(
+            KernelCapabilityKey.NDC_SETNETDNS,
+            R.string.settings_kernel_item_ndc_title,
+            R.string.settings_kernel_item_ndc_desc,
+        ),
+    )
+
     SettingsCard(
         icon = Icons.Filled.Memory,
         title = stringResource(R.string.settings_kernel_card_title),
@@ -951,6 +1007,15 @@ private fun KernelCapabilitiesCard(
                         ),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (capabilities.unsupportedCount > 0) StatusWarning else StatusSuccess,
+                    )
+                    Text(
+                        text = if (configSourceLabel != null) {
+                            stringResource(R.string.settings_kernel_config_source_label, configSourceLabel)
+                        } else {
+                            stringResource(R.string.settings_kernel_config_source_unavailable)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (checkedAtText != null) {
                         Text(
@@ -1001,42 +1066,25 @@ private fun KernelCapabilitiesCard(
         }
 
         Column(modifier = Modifier.fillMaxWidth()) {
-            KernelCapabilityRow(
-                title = stringResource(R.string.settings_kernel_item_ip_title),
-                description = stringResource(R.string.settings_kernel_item_ip_desc),
-                supported = capabilities?.hasIpBinary,
-            )
-            KernelCapabilityRow(
-                title = stringResource(R.string.settings_kernel_item_v4_policy_title),
-                description = stringResource(R.string.settings_kernel_item_v4_policy_desc),
-                supported = capabilities?.ipv4PolicyRouting,
-            )
-            KernelCapabilityRow(
-                title = stringResource(R.string.settings_kernel_item_v6_stack_title),
-                description = stringResource(R.string.settings_kernel_item_v6_stack_desc),
-                supported = capabilities?.ipv6Supported,
-            )
-            KernelCapabilityRow(
-                title = stringResource(R.string.settings_kernel_item_v6_policy_title),
-                description = stringResource(R.string.settings_kernel_item_v6_policy_desc),
-                supported = capabilities?.ipv6PolicyRouting,
-            )
-            KernelCapabilityRow(
-                title = stringResource(R.string.settings_kernel_item_v4_nat_title),
-                description = stringResource(R.string.settings_kernel_item_v4_nat_desc),
-                supported = capabilities?.ipv4NatSupported,
-            )
-            KernelCapabilityRow(
-                title = stringResource(R.string.settings_kernel_item_v6_nat_title),
-                description = stringResource(R.string.settings_kernel_item_v6_nat_desc),
-                supported = capabilities?.ipv6NatSupported,
-            )
-            KernelCapabilityRow(
-                title = stringResource(R.string.settings_kernel_item_ndc_title),
-                description = stringResource(R.string.settings_kernel_item_ndc_desc),
-                supported = capabilities?.ndcSetNetDnsSupported,
-                showDivider = false,
-            )
+            items.forEachIndexed { index, (key, titleRes, descRes) ->
+                val isExpanded = key in expandedKeys
+                KernelCapabilityRow(
+                    key = key,
+                    title = stringResource(titleRes),
+                    description = stringResource(descRes),
+                    supported = capabilities?.supportStateFor(key),
+                    hasChecked = capabilities?.hasAnyChecked == true,
+                    configEntries = capabilities?.configEntriesFor(key)
+                        ?: key.configKeys.map { KernelConfigEntry(name = it, rawValue = null) },
+                    hasKernelConfigData = capabilities?.hasKernelConfigData == true,
+                    probeDetail = capabilities?.probeDetailFor(key).orEmpty(),
+                    expanded = isExpanded,
+                    showDivider = index < items.lastIndex,
+                    onToggleExpand = {
+                        expandedKeys = if (isExpanded) expandedKeys - key else expandedKeys + key
+                    },
+                )
+            }
         }
 
         Text(
@@ -1049,10 +1097,17 @@ private fun KernelCapabilitiesCard(
 
 @Composable
 private fun KernelCapabilityRow(
+    key: KernelCapabilityKey,
     title: String,
     description: String,
     supported: Boolean?,
+    hasChecked: Boolean,
+    configEntries: List<KernelConfigEntry>,
+    hasKernelConfigData: Boolean,
+    probeDetail: String,
+    expanded: Boolean,
     showDivider: Boolean = true,
+    onToggleExpand: () -> Unit,
 ) {
     val pillColor = when (supported) {
         true -> StatusSuccess
@@ -1068,9 +1123,21 @@ private fun KernelCapabilityRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = stringResource(
+                        if (expanded) R.string.settings_kernel_collapse_desc
+                        else R.string.settings_kernel_expand_desc,
+                        title,
+                    ),
+                    onClick = onToggleExpand,
+                )
+                .heightIn(min = 48.dp)
+                .padding(vertical = 8.dp, horizontal = 2.dp)
+                .testTag("settings_kernel_item_${key.id}"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -1101,7 +1168,103 @@ private fun KernelCapabilityRow(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
+            Icon(
+                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = stringResource(
+                    if (expanded) R.string.settings_kernel_collapse_desc
+                    else R.string.settings_kernel_expand_desc,
+                    title,
+                ),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
+
+        AnimatedVisibility(visible = expanded) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .testTag("settings_kernel_detail_${key.id}"),
+            ) {
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (configEntries.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.settings_kernel_detail_configs_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (hasChecked && !hasKernelConfigData) {
+                                Text(
+                                    text = stringResource(R.string.settings_kernel_detail_config_missing),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                configEntries.forEach { entry ->
+                                    val valueColor = when (entry.state) {
+                                        KernelConfigValueState.BUILT_IN -> StatusSuccess
+                                        KernelConfigValueState.MODULE -> MaterialTheme.colorScheme.secondary
+                                        KernelConfigValueState.NOT_SET -> StatusWarning
+                                        KernelConfigValueState.OTHER -> MaterialTheme.colorScheme.onSurface
+                                        KernelConfigValueState.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Text(
+                                        text = entry.formatDisplayLine(),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                        ),
+                                        color = valueColor,
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = stringResource(R.string.settings_kernel_detail_userspace_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+
+                        Text(
+                            text = stringResource(R.string.settings_kernel_detail_probe_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = when {
+                                !hasChecked -> stringResource(R.string.settings_kernel_detail_not_checked)
+                                probeDetail.isNotBlank() -> probeDetail
+                                else -> stringResource(R.string.settings_kernel_detail_probe_empty)
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = if (hasChecked && probeDetail.isNotBlank()) {
+                                    FontFamily.Monospace
+                                } else {
+                                    FontFamily.Default
+                                },
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
         if (showDivider) {
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),

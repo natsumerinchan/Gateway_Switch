@@ -22,6 +22,7 @@
   - 支持「断连自动触发恢复 DHCP」：断开匹配 Wi-Fi 时自动清理 DNS NAT 覆盖规则（不强开 Wi-Fi）；切换到其他未匹配 Wi-Fi 时自动重新获取 DHCP。
   - 当多个方案绑定相同网卡与 Wi-Fi 名称时，自动优先应用其中最近一次应用过的方案（按 `lastAppliedAt` 降序，恢复 DHCP 或切换其他 Wi-Fi 后依然保留记忆）。
   - 自动应用前会校验当前内核实际路由与 DNS 状态，而非仅依赖数据库 `isLastApplied` 标记，确保设备重启后也能重新自动生效。
+- **Wi-Fi MAC 类型检测**：自动识别当前 Wi-Fi 使用「设备 MAC」还是「随机 MAC」（优先对比永久 MAC 与 `dumpsys wifi` 隐私设置，回退 LAA 本地管理位判定）；检测到随机 MAC 时会弹出醒目提示并暂停手动/自动应用方案（支持一键跳转系统 Wi-Fi 设置），避免持续断连重连循环。
 - **一键恢复 DHCP**：卸载本工具添加的 DNS NAT 重定向链；Wi-Fi 会重启接口重连，以太网会备份并移除系统静态配置文件（`ipconfig.txt`）后触发链路重协商。**恢复 DHCP 不会移除 `/data/adb/service.d/` 保底拉起脚本**。
 
 ### 日志
@@ -58,6 +59,10 @@
   - 当系统自启动策略被拦截时，作为保底措施将轻量脚本写入 `/data/adb/service.d/99-gateway-switch.sh`（权限 `0755`）。
   - 脚本不再固化具体方案或直接修改网关/DNS，而是在子 Shell 后台等待 `sys.boot_completed=1`、用户 0 解锁（`sys.user.0.ce_available` / `RUNNING_UNLOCKED`）、自定义等待秒数（5 / 15 / 30 / 60 秒）和 `pm path` 就绪后，通过 `am start-foreground-service`（失败回退 `am startservice`，最多重试 5 次）拉起后台监测服务；连上 Wi-Fi 后由应用自动应用匹配方案。
   - 执行日志输出至 `/data/adb/gateway-switch.log`，可在设置页直接预览脚本或查看开机日志。
+- **内核配置/系统接口检查**：
+  - 一键通过 Root 批量检测内核版本、`iproute2 (ip)`、IPv4/IPv6 策略路由、IPv6 协议栈、`iptables`/`ip6tables nat` 表及 `ndc resolver setnetdns` 支持情况（首次授予 Root 权限时也会自动静默检测一次），结果持久化保存。
+  - **点击任意检查项可展开查看详情**：显示从 `/proc/config.gz` 或 `/boot/config-*` 读取的具体 `CONFIG_*` 宏状态（如 `=y` / `=m` / `# CONFIG_... is not set`）以及实时命令探测输出（支持长按复制）；若内核未开启 `IKCONFIG`，也会列出相关宏名并提示以实时探测结果为准。
+  - **自动忽略不支持的功能**：检测为不支持的项目（如 Linux 4.14 常见缺失的 `ip6tables nat`、Android 10+ 移除的 `ndc resolver setnetdns` 等）在应用方案、脚本预览和 Wi-Fi 自动匹配时会自动跳过，避免报错告警或重复触发自动切换。
 - **关于（设置子页）**：底部导航精简为 4 项（「切换面板 / 日志 / 工具 / 设置」），「关于」页位于「设置」底部子页（支持顶部与系统返回键）；展示开发者与贡献者 GitHub ID 及头像（本地缓存、离线回退首字母占位）、编译时读取的 `main` 分支提交数（无需联网更新统计）、应用简介、点击直跳浏览器的仓库与贡献者入口，以及默认折叠（展开/收起）的完整 MIT 许可证。
 
 ---
@@ -66,15 +71,16 @@
 
 1. **避免 BusyBox `ip` 兼容问题**：脚本显式优先调用 Android 原生 `/system/bin/ip`，避免部分 Root 方案的环境下调用到 BusyBox `ip` 导致大编号策略路由表（如 `1030`）报错。
 2. **多策略路由表更新与防断网替换**：
-   - 切换静态 IPv4 地址时采用 `ip -4 addr replace` 先添加后清理旧地址，避免 `netd` 销毁策略路由表。
-   - 通过 `ip rule`、`ip route` 与 `/data/misc/net/rt_tables` 收集并解析目标网卡关联的全部策略路由表（排除 `local`/`main`/`default`/`unspec`），补全子网/主机直连路由并兼容 `onlink`；默认路由以高优先级 `metric 100`（IPv6 同时附带 `pref high`）下发并清理同网关旧的 `metric 1024` 路由，避免被路由器周期性 IPv6 RA 广播（默认 `metric 1024`）抢占。
-3. **DNS 切换双机制**：
+   - 切换静态 IPv4 地址时采用 `ip -4 addr replace` 先添加后清理旧地址（目标 CIDR 已存在时跳过重复写入，且仅在网卡未 `UP` 时拉起接口），避免触发 Android 11 `IpClient`/`netd` 重建或重置策略路由表。
+   - 通过 `ip rule`、`ip -6 rule`、`ip route` 与多路径 `rt_tables`（支持 AOSP `ifindex + 1000` 数字表 ID 回退）收集并解析目标网卡关联的全部策略路由表（排除 `local`/`main`/`default`/`unspec`），补全子网/主机直连路由并兼容 `onlink` 与 Linux 4.14 多风格 `add`/`replace`/冲突清理重试；默认路由以高优先级 `metric 100`（IPv6 同时附带 `pref high`）下发并清理同网关旧的 `metric 1024` 路由，避免被路由器周期性 IPv6 RA 广播（默认 `metric 1024`）抢占。
+3. **DNS 切换双机制与能力自动适配**：
    - Android 7–9：优先调用 `ndc resolver setnetdns` + `flushnet`。
    - Android 10+（已移除 `ndc resolver setnetdns`）：自动回退到可逆的独立 NAT 链 `GWSW_DNS`（`iptables`/`ip6tables -t nat OUTPUT` 重定向 53 端口，并包含防回环 `-j RETURN` 规则），配置后尽力执行 `ndc resolver flushnet` / `flushdefaultif` 刷新旧缓存。若系统开启了私人 DNS（`private_dns_mode=hostname`），DoT 会绕过 53 端口重定向，脚本会给出提示。
+   - 结合「内核配置/系统接口检查」的探测结果，自动跳过不支持的 `ndc`、策略路由表、IPv6 或 `iptables`/`ip6tables nat` 步骤，并在自动匹配核验中忽略已跳过字段以防循环切换。
 4. **Wi-Fi 自动匹配与断连恢复 DHCP**：
    - 前台 `MainViewModel` 与后台 `WifiMonitorService` 共享带互斥锁的 `WifiAutomationCoordinator`，避免并发重复执行 Root 命令。
    - 自动匹配优先过滤覆盖当前活动网卡的方案，并在多个候选方案中按 `lastAppliedAt` 降序选中最近一次应用过的方案，随后再依次参考 `isLastApplied`、`sortOrder` 与 `updatedAt`。
-   - 每次评估均核验实时内核路由与 DNS（而非仅看数据库标记），因此设备重启后若系统已回到 DHCP，即使数据库仍保留上次记录也会自动重新下发方案。
+   - 每次评估均核验实时内核路由与 DNS（而非仅看数据库标记），因此设备重启后若系统已回到 DHCP，即使数据库仍保留上次记录也会自动重新下发方案；若当前 Wi-Fi 使用随机 MAC，则自动暂停应用并提示用户改为设备 MAC。
 5. **关于系统设置与部分调试工具的显示差异**：本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），不会改动 Android `ConnectivityService` 内存中的 `IpConfiguration`；因此系统设置界面及部分仅读取 Java 网络信息 API 的调试工具仍可能显示原 DHCP/静态路由地址，不影响其他应用的实际路由走向。
 
 ---
@@ -125,15 +131,16 @@ app/src/main/java/com/example/
 │   ├── DnsQueryClient.kt              # 内置 UDP DNS (A/AAAA) 查询客户端
 │   ├── GatewayCommandBuilder.kt       # Root 切换、恢复 DHCP、诊断与 service.d 脚本生成
 │   ├── IpValidator.kt                 # IPv4 / IPv6 / CIDR / 网卡名 / SSID 校验与换算
+│   ├── KernelCapabilities.kt          # 内核配置/系统接口探测、Kconfig 解析与能力状态模型
 │   ├── MonitorNotificationFormatter.kt # 后台常驻通知栏摘要与展开详情格式化
-│   ├── NetworkInspector.kt            # 系统 LinkProperties、内核实时路由/DNS、SSID 与公网 IP 检测
+│   ├── NetworkInspector.kt            # 系统 LinkProperties、内核实时路由/DNS、SSID、MAC 类型与公网 IP 检测
 │   ├── NetworkModels.kt               # 数据模型定义
 │   ├── RootShell.kt                   # su 进程执行封装（区分启动失败与超时，保留超时前部分输出）
 │   ├── WebAccessChecker.kt            # 纯 Socket/TLS 双栈 HTTP HEAD 网页访问检测器（无需 curl/wget）
-│   └── WifiAutomationCoordinator.kt   # Wi-Fi 匹配、优先级选择、内核态校验与自动恢复协调器
+│   └── WifiAutomationCoordinator.kt   # Wi-Fi 匹配、随机 MAC 拦截、内核态校验与自动恢复协调器
 ├── data/
 │   ├── AppDatabase.kt                 # Room 数据库
-│   ├── AppPreferences.kt              # 主题模式、自动配置开关、通知显示选项、后台监听与保底脚本偏好
+│   ├── AppPreferences.kt              # 主题模式、自动配置、通知显示、内核检查结果与保底脚本偏好
 │   ├── Daos.kt / Entities.kt          # 方案与执行日志表
 │   └── GatewayRepository.kt           # 数据仓库层
 ├── service/

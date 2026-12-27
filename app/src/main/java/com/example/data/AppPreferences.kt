@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.core.KernelCapabilities
 import com.example.core.NotificationDisplayConfig
+import org.json.JSONObject
 
 class AppPreferences(context: Context) {
 
@@ -85,6 +86,9 @@ class AppPreferences(context: Context) {
                 ipv6NatSupported = readTriState(KEY_KERNEL_IPV6_NAT),
                 ndcSetNetDnsSupported = readTriState(KEY_KERNEL_NDC_SETNETDNS),
                 checkedAtMillis = checkedAt,
+                configSource = prefs.getString(KEY_KERNEL_CONFIG_SOURCE, "").orEmpty(),
+                kernelConfigs = readStringMap(KEY_KERNEL_CONFIGS_JSON),
+                probeDetails = readStringMap(KEY_KERNEL_PROBE_DETAILS_JSON),
             )
         }
         set(value) {
@@ -99,6 +103,9 @@ class AppPreferences(context: Context) {
                     .remove(KEY_KERNEL_IPV4_NAT)
                     .remove(KEY_KERNEL_IPV6_NAT)
                     .remove(KEY_KERNEL_NDC_SETNETDNS)
+                    .remove(KEY_KERNEL_CONFIG_SOURCE)
+                    .remove(KEY_KERNEL_CONFIGS_JSON)
+                    .remove(KEY_KERNEL_PROBE_DETAILS_JSON)
             } else {
                 editor.putLong(KEY_KERNEL_CHECKED_AT, value.checkedAtMillis ?: System.currentTimeMillis())
                     .putString(KEY_KERNEL_VERSION, value.kernelVersion)
@@ -109,9 +116,34 @@ class AppPreferences(context: Context) {
                     .putInt(KEY_KERNEL_IPV4_NAT, toTriState(value.ipv4NatSupported))
                     .putInt(KEY_KERNEL_IPV6_NAT, toTriState(value.ipv6NatSupported))
                     .putInt(KEY_KERNEL_NDC_SETNETDNS, toTriState(value.ndcSetNetDnsSupported))
+                    .putString(KEY_KERNEL_CONFIG_SOURCE, value.configSource)
+                    .putString(KEY_KERNEL_CONFIGS_JSON, writeStringMap(value.kernelConfigs))
+                    .putString(KEY_KERNEL_PROBE_DETAILS_JSON, writeStringMap(value.probeDetails))
             }
             editor.apply()
         }
+
+    private fun readStringMap(key: String): Map<String, String> {
+        val raw = prefs.getString(key, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val json = JSONObject(raw)
+            val result = linkedMapOf<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                result[k] = json.optString(k, "")
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun writeStringMap(map: Map<String, String>): String {
+        if (map.isEmpty()) return ""
+        val json = JSONObject()
+        map.forEach { (k, v) -> json.put(k, v) }
+        return json.toString()
+    }
 
     private fun readTriState(key: String): Boolean? = when (prefs.getInt(key, TRI_UNKNOWN)) {
         TRI_TRUE -> true
@@ -152,6 +184,9 @@ class AppPreferences(context: Context) {
         private const val KEY_KERNEL_IPV4_NAT = "kernel_ipv4_nat"
         private const val KEY_KERNEL_IPV6_NAT = "kernel_ipv6_nat"
         private const val KEY_KERNEL_NDC_SETNETDNS = "kernel_ndc_setnetdns"
+        private const val KEY_KERNEL_CONFIG_SOURCE = "kernel_config_source"
+        private const val KEY_KERNEL_CONFIGS_JSON = "kernel_configs_json"
+        private const val KEY_KERNEL_PROBE_DETAILS_JSON = "kernel_probe_details_json"
         private const val TRI_UNKNOWN = -1
         private const val TRI_FALSE = 0
         private const val TRI_TRUE = 1

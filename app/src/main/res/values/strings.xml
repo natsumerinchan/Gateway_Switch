@@ -337,9 +337,9 @@
     <!-- Settings extra -->
     <string name="settings_boot_updating">正在更新 /data/adb/service.d/ 脚本…</string>
     <string name="settings_boot_delay_seconds">%1$d 秒</string>
-    <string name="settings_kernel_card_title">内核配置检查</string>
+    <string name="settings_kernel_card_title">内核配置/系统接口检查</string>
     <string name="settings_kernel_card_desc">检测当前内核与系统命令支持情况，应用方案时将自动忽略不支持的功能（如 ip6tables nat）。</string>
-    <string name="settings_kernel_check_btn">检查内核配置</string>
+    <string name="settings_kernel_check_btn">检查内核配置/系统接口</string>
     <string name="settings_kernel_recheck_btn">重新检查</string>
     <string name="settings_kernel_checking">检查中…</string>
     <string name="settings_kernel_version_label">内核版本：%1$s</string>
@@ -364,10 +364,20 @@
     <string name="settings_kernel_item_v6_nat_desc">用于 IPv6 DNS 53 端口 NAT 重定向（Linux 4.14 常见缺失）</string>
     <string name="settings_kernel_item_ndc_title">ndc resolver setnetdns</string>
     <string name="settings_kernel_item_ndc_desc">旧版系统 DNS 接口（Android 10+ 移除后改用 NAT 重定向）</string>
-    <string name="settings_kernel_auto_skip_note">说明：检测为“不支持”的功能将在应用方案和自动匹配时直接跳过，避免重复失败或多余告警；重新检查可实时刷新结果。</string>
+    <string name="settings_kernel_auto_skip_note">说明：检测为“不支持”的功能将在应用方案和自动匹配时直接跳过，避免重复失败或多余告警；点击任一检查项可展开查看具体内核配置与探测结果。</string>
+    <string name="settings_kernel_config_source_label">配置来源：%1$s</string>
+    <string name="settings_kernel_config_source_unavailable">未读取到 /proc/config.gz（内核未开启 IKCONFIG）</string>
+    <string name="settings_kernel_detail_configs_title">相关内核配置（Kconfig）</string>
+    <string name="settings_kernel_detail_userspace_note">该项为用户态系统命令/接口，不对应单一内核 CONFIG_ 宏。</string>
+    <string name="settings_kernel_detail_probe_title">实时探测结果</string>
+    <string name="settings_kernel_detail_not_checked">尚未执行检查，点击上方按钮开始检测以获取具体内核配置。</string>
+    <string name="settings_kernel_detail_probe_empty">暂无探测输出（请重新检查以刷新详情）</string>
+    <string name="settings_kernel_detail_config_missing">当前设备未读取到内核配置项，以下仅展示所需宏名，请以实时探测结果为准。</string>
+    <string name="settings_kernel_expand_desc">展开查看 %1$s 的具体内核配置</string>
+    <string name="settings_kernel_collapse_desc">收起 %1$s 的具体内核配置</string>
     <string name="msg_kernel_check_done">内核检查完成：支持 %1$d 项，不支持 %2$d 项（已自动忽略）</string>
     <string name="msg_kernel_check_all_ok">内核检查完成：全部 %1$d 项功能均支持</string>
-    <string name="msg_kernel_check_failed">内核配置检查失败：%1$s</string>
+    <string name="msg_kernel_check_failed">内核配置/系统接口检查失败：%1$s</string>
 
     <!-- Tools extra -->
     <string name="tools_root_hint_checking">正在调用 su 检测管理员权限…</string>
