@@ -1,6 +1,6 @@
 # ![](app/src/main/res/mipmap-hdpi/ic_launcher.png) 网关切换器 (Gateway Switch)
 
-一个基于 **Kotlin + Jetpack Compose + Material 3** 的 Android Root 局域网网关切换工具。支持一键切换指定网卡（支持 `auto` 自动模式、多网卡勾选及任意网卡名）的 IPv4 地址、IPv4 网关、IPv4 DNS 以及 IPv6 网关、IPv6 DNS；支持 **Wi-Fi 名称（SSID）匹配自动应用、断连自动恢复 DHCP、后台常驻监测、通知栏内容自定义、开机保底拉起脚本、主题模式手动切换**，并内置执行日志审计与常用网络诊断工具（含纯原生双栈网页访问检测）。
+一个基于 **Kotlin + Jetpack Compose + Material 3** 的 Android Root 局域网网关切换工具。支持一键切换指定网卡（支持 `auto` 自动模式、多网卡勾选及任意网卡名）的 IPv4 网关、IPv4 DNS 以及 IPv6 网关、IPv6 DNS；支持 **Wi-Fi 名称（SSID）匹配自动应用、断连自动恢复 DHCP、后台常驻监测、通知栏内容自定义、开机保底拉起脚本、主题模式手动切换**，并内置执行日志审计与常用网络诊断工具（含纯原生双栈网页访问检测）。
 
 ![](public/assets/aistudio/IMG_20261222_095206.jpg)
 
@@ -12,7 +12,7 @@
 - **实时网络状态监测与公网出口检测**：通过 `ConnectivityManager.NetworkCallback` 自动监测当前活跃网卡（`wlan0`、`eth0`、`enx*`、`usb0` 等）、IPv4 地址、全部 IPv6 地址（公网、临时、ULA、链路本地）、网关与 DNS 变化，对比 **Linux 内核实际生效值**（`ip addr` / `ip route` / `dumpsys dnsresolver` / `GWSW_DNS` NAT 链）与 **Android 系统设置缓存值**，并通过 `https://ipv4.icanhazip.com` / `https://ipv6.icanhazip.com` 获取实际公网 IPv4 / IPv6 出口地址（获取失败时显示为“无”）。
 - **动态路由拓扑动画**：直观展示当前网卡、默认网关与 DNS 的连接状态（含 IPv6 双栈标识）。
 - **配置方案管理与一键切换**：
-  - 支持「仅切换网关/DNS（保留当前 IPv4）」与「完整静态 IPv4 配置」两种模式，适合旁路由（如 OpenWrt）与主路由快速切换。
+  - 已废除局域网静态 IPv4 地址配置：切换方案时始终保留当前网卡由路由器/DHCP 分配的 IPv4 地址，仅切换 IPv4 网关与 DNS（避免触发 Android `IpClient`/`netd` 断连重连循环；如需固定 IPv4，请在路由器中配置静态 DHCP 绑定），适合旁路由（如 OpenWrt）与主路由快速切换。
   - 支持同时配置 IPv6 网关（兼容 `fe80::` 链路本地地址与全球单播地址）及 IPv6 DNS。
   - 目标网卡支持 `auto` 共用模式、多网卡勾选（与 `auto` 互斥）以及逗号分隔自定义网卡名。
   - 内置快捷 DNS 填入，所有输入均经过严格的 IPv4 / IPv6 / CIDR / 接口名 / SSID 校验，防止 Shell 命令注入。
@@ -70,9 +70,9 @@
 ## 实现原理与兼容说明
 
 1. **避免 BusyBox `ip` 兼容问题**：脚本显式优先调用 Android 原生 `/system/bin/ip`，避免部分 Root 方案的环境下调用到 BusyBox `ip` 导致大编号策略路由表（如 `1030`）报错。
-2. **多策略路由表更新与防断网替换**：
-   - 切换静态 IPv4 地址时采用 `ip -4 addr replace` 先添加后清理旧地址（目标 CIDR 已存在时跳过重复写入，且仅在网卡未 `UP` 时拉起接口），避免触发 Android 11 `IpClient`/`netd` 重建或重置策略路由表。
-   - 通过 `ip rule`、`ip -6 rule`、`ip route` 与多路径 `rt_tables`（支持 AOSP `ifindex + 1000` 数字表 ID 回退）收集并解析目标网卡关联的全部策略路由表（排除 `local`/`main`/`default`/`unspec`），补全子网/主机直连路由并兼容 `onlink` 与 Linux 4.14 多风格 `add`/`replace`/冲突清理重试；默认路由以高优先级 `metric 100`（IPv6 同时附带 `pref high`）下发并清理同网关旧的 `metric 1024` 路由，避免被路由器周期性 IPv6 RA 广播（默认 `metric 1024`）抢占。
+2. **多策略路由表更新（不修改网卡 IPv4 地址）**：
+   - 仅切换路由与 DNS，不调用 `ip addr replace/del` 改动当前网卡的 IPv4 地址，且仅在网卡未 `UP` 时拉起接口，避免触发 Android `IpClient`/`netd` 断连重连循环或重置策略路由表。
+   - 通过 `ip rule`、`ip -6 rule`、`ip route` 与多路径 `rt_tables`（支持 AOSP `ifindex + 1000` 数字表 ID 回退）收集并解析目标网卡关联的全部策略路由表（排除 `local`/`main`/`default`/`unspec`），补全网关主机直连路由并兼容 `onlink` 与 Linux 4.14 多风格 `add`/`replace`/冲突清理重试；默认路由以高优先级 `metric 100`（IPv6 同时附带 `pref high`）下发并清理同网关旧的 `metric 1024` 路由，避免被路由器周期性 IPv6 RA 广播（默认 `metric 1024`）抢占。
 3. **DNS 切换双机制与能力自动适配**：
    - Android 7–9：优先调用 `ndc resolver setnetdns` + `flushnet`。
    - Android 10+（已移除 `ndc resolver setnetdns`）：自动回退到可逆的独立 NAT 链 `GWSW_DNS`（`iptables`/`ip6tables -t nat OUTPUT` 重定向 53 端口，并包含防回环 `-j RETURN` 规则），配置后尽力执行 `ndc resolver flushnet` / `flushdefaultif` 刷新旧缓存。若系统开启了私人 DNS（`private_dns_mode=hostname`），DoT 会绕过 53 端口重定向，脚本会给出提示。

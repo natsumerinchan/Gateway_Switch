@@ -1183,14 +1183,6 @@ private fun GatewayProfileCard(
                         ifaceList.firstOrNull() ?: profile.interfaceName
                 }
                 SmallTagPill(text = ifaceBadge, color = accentColor)
-                SmallTagPill(
-                    text = if (profile.keepCurrentIpv4) {
-                        stringResource(R.string.badge_route_dns_only)
-                    } else {
-                        stringResource(R.string.badge_full_config)
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 if (profile.ipv6Enabled && (profile.ipv6Gateway.isNotBlank() || profile.ipv6Dns.isNotBlank())) {
                     SmallTagPill(
                         text = stringResource(R.string.badge_ipv6),
@@ -1226,26 +1218,11 @@ private fun GatewayProfileCard(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        MetricCell(
-                            label = stringResource(R.string.label_ipv4_address),
-                            value = if (profile.keepCurrentIpv4) {
-                                stringResource(R.string.value_keep_current)
-                            } else if (profile.ipv4Address.isNotBlank()) {
-                                "${profile.ipv4Address}/${profile.ipv4Prefix}"
-                            } else stringResource(R.string.value_unmodified),
-                            modifier = Modifier.weight(1f),
-                        )
-                        MetricCell(
-                            label = stringResource(R.string.label_ipv4_gateway),
-                            value = profile.ipv4Gateway.ifBlank { stringResource(R.string.value_unmodified) },
-                            accentColor = accentColor,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    MetricCell(
+                        label = stringResource(R.string.label_ipv4_gateway),
+                        value = profile.ipv4Gateway.ifBlank { stringResource(R.string.value_unmodified) },
+                        accentColor = accentColor,
+                    )
                     if (profile.ipv4Dns.isNotBlank()) {
                         MetricCell(
                             label = stringResource(R.string.label_ipv4_dns_short),

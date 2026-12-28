@@ -36,7 +36,6 @@
     <string name="topology_label_gateway">网关</string>
     <string name="topology_label_dns">DNS</string>
     <string name="value_not_detected">未检测到</string>
-    <string name="value_keep_current">保留当前 IP</string>
     <string name="action_save_current">保存为方案</string>
     <string name="action_restore_dhcp">恢复 DHCP</string>
     <string name="action_new_profile">新建方案</string>
@@ -60,8 +59,6 @@
     <string name="profiles_empty_hint">点击下方“从当前网络保存”快速导入现有参数，或手动创建新的 IPv4/IPv6 网关方案</string>
     <string name="badge_applied">已应用</string>
     <string name="badge_boot_auto_apply">开机自启</string>
-    <string name="badge_route_dns_only">仅网关/DNS</string>
-    <string name="badge_full_config">完整配置</string>
     <string name="badge_ipv6">IPv6</string>
     <string name="badge_no_ipv6">仅 IPv4</string>
     <string name="badge_wifi_auto_dhcp">断连恢复 DHCP</string>
@@ -77,10 +74,7 @@
     <string name="editor_field_iface">目标网卡接口</string>
     <string name="editor_field_iface_hint">自动模式（auto）与其他网卡互斥；选择具体网卡时可同时勾选多张（应用时自动作用于其中已连接的网卡），也支持用英文逗号手动输入任意网卡名（如 wlan0, enx00e04c680123）。</string>
     <string name="editor_section_ipv4">IPv4 配置</string>
-    <string name="editor_keep_ipv4_title">保留当前 IPv4 地址</string>
-    <string name="editor_keep_ipv4_desc">开启后仅切换网关与 DNS，不刷新当前 IPv4（适合旁路由场景）</string>
-    <string name="editor_field_ipv4_addr">IPv4 地址</string>
-    <string name="editor_field_ipv4_prefix">前缀长度 (CIDR)</string>
+    <string name="editor_ipv4_keep_note">本工具仅切换局域网 IPv4 网关与 DNS，始终保留当前网卡由路由器/DHCP 分配的 IPv4 地址（避免触发系统断连重连循环）。如需固定 IPv4，请在路由器中设置静态 DHCP 绑定。</string>
     <string name="editor_field_ipv4_gw">IPv4 网关</string>
     <string name="editor_field_ipv4_dns">IPv4 DNS（多个用逗号分隔）</string>
     <string name="editor_section_ipv6">IPv6 配置</string>
@@ -309,12 +303,9 @@
     <string name="ipv6_flag_tentative">待确认</string>
 
     <!-- Editor extra -->
-    <string name="editor_subnet_mask_value">子网掩码：%1$s</string>
-    <string name="editor_subnet_mask_hint">请输入 1～32 之间的整数</string>
     <string name="editor_validation_title">请检查以下参数</string>
     <string name="editor_iface_auto_label">自动 (共用网卡)</string>
     <string name="editor_color_selected_desc">已选颜色</string>
-    <string name="editor_cidr_label">CIDR</string>
     <string name="editor_ipv4_gw_hint">192.168.1.1 或 192.168.1.2</string>
     <string name="editor_dns_preset_ali">阿里 DNS</string>
     <string name="editor_dns_preset_tencent">腾讯 DNS</string>
@@ -508,14 +499,11 @@
     <string name="val_iface_required">请选择至少一张网卡接口或选择自动模式</string>
     <string name="val_auto_iface_exclusive">自动模式不能与其他网卡同时勾选</string>
     <string name="val_iface_invalid">网卡接口名称格式无效：%1$s</string>
-    <string name="val_ipv4_required">未勾选“保留当前 IPv4”时，请填写 IPv4 地址</string>
-    <string name="val_ipv4_invalid">IPv4 地址格式无效：%1$s</string>
-    <string name="val_prefix_range">前缀长度必须在 1 到 32 之间</string>
     <string name="val_ipv4_gw_invalid">IPv4 网关格式无效：%1$s</string>
     <string name="val_ipv4_dns_invalid">IPv4 DNS 格式无效：%1$s</string>
     <string name="val_ipv6_gw_invalid">IPv6 网关格式无效：%1$s</string>
     <string name="val_ipv6_dns_invalid">IPv6 DNS 格式无效：%1$s</string>
-    <string name="val_action_required">请至少配置一项 IPv4 地址、网关或 DNS 参数</string>
+    <string name="val_action_required">请至少配置一项 IPv4/IPv6 网关或 DNS 参数</string>
     <string name="val_wifi_ssid_required">启用 Wi-Fi 匹配时，请填写至少一个 Wi-Fi 名称（SSID）</string>
     <string name="val_wifi_ssid_invalid">Wi-Fi 名称包含无效字符或过长：%1$s</string>
 

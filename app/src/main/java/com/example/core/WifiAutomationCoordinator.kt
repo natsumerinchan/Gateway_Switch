@@ -93,14 +93,6 @@ object WifiAutomationCoordinator {
             if (snapshot.ipv4Gateway != expectedV4Gw) return false
         }
 
-        if (!profile.keepCurrentIpv4) {
-            val expectedV4Addr = profile.ipv4Address.trim()
-            if (expectedV4Addr.isNotEmpty()) {
-                checkedAny = true
-                if (snapshot.ipv4Address != expectedV4Addr) return false
-            }
-        }
-
         val skipV4Dns = kernelCapabilities != null &&
             kernelCapabilities.shouldSkipNdcSetNetDns &&
             kernelCapabilities.shouldSkipIpv4Nat

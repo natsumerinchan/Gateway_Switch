@@ -340,17 +340,6 @@ object IpValidator {
             }
         }
 
-        if (!profile.keepCurrentIpv4) {
-            if (profile.ipv4Address.isBlank()) {
-                errors.add(ValidationMessage(R.string.val_ipv4_required, fallbackText = "Enter an IPv4 address when keep current IPv4 is disabled"))
-            } else if (!isValidIpv4(profile.ipv4Address)) {
-                errors.add(ValidationMessage(R.string.val_ipv4_invalid, listOf(profile.ipv4Address), "Invalid IPv4 address: ${profile.ipv4Address}"))
-            }
-            if (!isValidPrefixLength(profile.ipv4Prefix)) {
-                errors.add(ValidationMessage(R.string.val_prefix_range, fallbackText = "Prefix length must be between 1 and 32"))
-            }
-        }
-
         if (profile.ipv4Gateway.isNotBlank() && !isValidIpv4(profile.ipv4Gateway)) {
             errors.add(ValidationMessage(R.string.val_ipv4_gw_invalid, listOf(profile.ipv4Gateway), "Invalid IPv4 gateway: ${profile.ipv4Gateway}"))
         }
@@ -372,13 +361,12 @@ object IpValidator {
             }
         }
 
-        val hasAnyAction = (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) ||
-            profile.ipv4Gateway.isNotBlank() ||
+        val hasAnyAction = profile.ipv4Gateway.isNotBlank() ||
             v4DnsList.isNotEmpty() ||
             (profile.ipv6Enabled && (profile.ipv6Gateway.isNotBlank() || parseDnsList(profile.ipv6Dns).isNotEmpty()))
 
         if (!hasAnyAction) {
-            errors.add(ValidationMessage(R.string.val_action_required, fallbackText = "Configure at least one IPv4 address, gateway, or DNS entry"))
+            errors.add(ValidationMessage(R.string.val_action_required, fallbackText = "Configure at least one IPv4/IPv6 gateway or DNS entry"))
         }
 
         if (profile.wifiSsidMatchEnabled) {

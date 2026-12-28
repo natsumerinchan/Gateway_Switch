@@ -95,9 +95,6 @@ fun ProfileEditorScreen(
     var name by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.name) }
     var description by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.description) }
     var iface by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.interfaceName) }
-    var keepCurrentIpv4 by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.keepCurrentIpv4) }
-    var ipv4Address by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.ipv4Address) }
-    var ipv4PrefixText by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.ipv4Prefix.toString()) }
     var ipv4Gateway by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.ipv4Gateway) }
     var ipv4Dns by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.ipv4Dns) }
     var ipv6Enabled by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.ipv6Enabled) }
@@ -114,9 +111,9 @@ fun ProfileEditorScreen(
             name = name.trim(),
             description = description.trim(),
             interfaceName = iface.trim(),
-            keepCurrentIpv4 = keepCurrentIpv4,
-            ipv4Address = ipv4Address.trim(),
-            ipv4Prefix = ipv4PrefixText.toIntOrNull() ?: -1,
+            keepCurrentIpv4 = true,
+            ipv4Address = "",
+            ipv4Prefix = 24,
             ipv4Gateway = ipv4Gateway.trim(),
             ipv4Dns = ipv4Dns.trim(),
             ipv6Enabled = ipv6Enabled,
@@ -143,12 +140,6 @@ fun ProfileEditorScreen(
     }
 
     val context = LocalContext.current
-    val prefixInt = ipv4PrefixText.toIntOrNull()
-    val subnetHint = if (prefixInt != null && prefixInt in 1..32) {
-        stringResource(R.string.editor_subnet_mask_value, IpValidator.prefixToSubnetMask(prefixInt))
-    } else {
-        stringResource(R.string.editor_subnet_mask_hint)
-    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -227,10 +218,6 @@ fun ProfileEditorScreen(
                         onClick = {
                             if (!isAutoMode && selectedIfaces.size <= 1) {
                                 iface = currentSnapshot.interfaceName
-                            }
-                            if (currentSnapshot.ipv4Address.isNotBlank()) {
-                                ipv4Address = currentSnapshot.ipv4Address
-                                ipv4PrefixText = currentSnapshot.ipv4Prefix.toString()
                             }
                             if (currentSnapshot.ipv4Gateway.isNotBlank()) {
                                 ipv4Gateway = currentSnapshot.ipv4Gateway
@@ -444,70 +431,11 @@ fun ProfileEditorScreen(
 
                     // Section 2: IPv4 Config
                     EditorSectionCard(title = stringResource(R.string.editor_section_ipv4)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.editor_keep_ipv4_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    text = stringResource(R.string.editor_keep_ipv4_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Switch(
-                                checked = keepCurrentIpv4,
-                                onCheckedChange = { keepCurrentIpv4 = it },
-                                modifier = Modifier.testTag("editor_keep_ipv4_switch"),
-                            )
-                        }
-
-                        AnimatedVisibility(visible = !keepCurrentIpv4) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    OutlinedTextField(
-                                        value = ipv4Address,
-                                        onValueChange = { ipv4Address = it },
-                                        label = { Text(stringResource(R.string.editor_field_ipv4_addr)) },
-                                        placeholder = { Text("192.168.1.120") },
-                                        textStyle = MonoValueStyle,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .weight(2f)
-                                            .testTag("editor_ipv4_addr_input"),
-                                    )
-                                    OutlinedTextField(
-                                        value = ipv4PrefixText,
-                                        onValueChange = { value ->
-                                            if (value.all { it.isDigit() } && value.length <= 2) {
-                                                ipv4PrefixText = value
-                                            }
-                                        },
-                                        label = { Text(stringResource(R.string.editor_cidr_label)) },
-                                        placeholder = { Text("24") },
-                                        textStyle = MonoValueStyle,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        modifier = Modifier.weight(0.9f),
-                                    )
-                                }
-                                Text(
-                                    text = subnetHint,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        Text(
+                            text = stringResource(R.string.editor_ipv4_keep_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
 
                         OutlinedTextField(
                             value = ipv4Gateway,

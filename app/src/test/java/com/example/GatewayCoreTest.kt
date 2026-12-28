@@ -84,8 +84,9 @@ class GatewayCoreTest {
         assertTrue(result.isSuccess)
         val script = result.getOrThrow()
         assertFalse(script.contains("ip -4 addr flush"))
-        assertTrue(script.contains("ip -4 addr replace '192.168.1.150/24' brd + dev \$IFACE"))
-        assertTrue(script.contains("ip -4 route replace '192.168.1.0/24' dev \$IFACE scope link"))
+        assertFalse(script.contains("ip -4 addr replace"))
+        assertFalse(script.contains("ip -4 addr add"))
+        assertFalse(script.contains("ip -4 addr del"))
         assertTrue(script.contains("ip -4 route replace '192.168.1.2/32' dev \$IFACE scope link"))
         assertTrue(script.contains("ip -4 route replace default via '192.168.1.2' dev \$IFACE metric 100"))
         assertTrue(script.contains("onlink table \"\$TBL\""))
@@ -135,8 +136,8 @@ class GatewayCoreTest {
             ipv4Gateway = "10.0.2.1",
         )
         val script = GatewayCommandBuilder.buildApplyScript(profile).getOrThrow()
-        assertEquals("10.0.1.0/24", IpValidator.ipv4NetworkCidr("10.0.1.50", 24))
-        assertTrue(script.contains("ip -4 route replace '10.0.1.0/24' dev \$IFACE scope link"))
+        assertFalse(script.contains("ip -4 addr replace"))
+        assertFalse(script.contains("ip -4 addr add"))
         assertTrue(script.contains("ip -4 route replace '10.0.2.1/32' dev \$IFACE scope link"))
         assertTrue(script.contains("onlink"))
     }
@@ -1271,8 +1272,8 @@ class GatewayCoreTest {
         val script = GatewayCommandBuilder.buildApplyScript(profile).getOrThrow()
 
         // Must check NO-CARRIER/LOWER_UP, resolve numeric table IDs via rt_tables & ifindex+1000,
-        // inspect ip -6 rules, fallback without `brd +`, guard `ip -4 addr del` behind verification,
-        // warn if ADDR_OK=1 misses target CIDR, and fallback to `ip -6 route add` / `del` on File exists.
+        // inspect ip -6 rules, never mutate IPv4 addresses even for legacy profiles,
+        // and fallback to `ip -6 route add` / `del` on File exists.
         assertTrue(script.contains("find_rt_tables_files()"))
         assertTrue(script.contains("resolve_table_id()"))
         assertTrue(script.contains("IDX + 1000"))
@@ -1280,19 +1281,27 @@ class GatewayCoreTest {
         assertTrue(script.contains("ip -6 rule show"))
         assertTrue(script.contains("NO-CARRIER"))
         assertTrue(script.contains("LOWER_UP"))
-        assertTrue(script.contains("ip -4 addr replace '192.168.1.150/24' dev \$IFACE"))
-        assertTrue(script.contains("跳过重复写入，避免触发系统重建路由表"))
-        assertTrue(script.contains("WAS_LOWER_UP="))
-        assertTrue(script.contains("ADDR_CHANGED"))
-        assertTrue(script.contains("保持当前 IPv4"))
-        assertTrue(script.contains("awk -v t='192.168.1.150/24'"))
-        assertTrue(script.contains("已保留原有地址"))
-        assertTrue(script.contains("静态 IPv4 地址命令返回成功但内核未保留"))
+        assertFalse(script.contains("ip -4 addr replace"))
+        assertFalse(script.contains("ip -4 addr add"))
+        assertFalse(script.contains("ip -4 addr del"))
+        assertFalse(script.contains("ip -4 addr flush"))
         assertTrue(script.contains("try_v4_gw_in_table()"))
         assertTrue(script.contains("try_v6_gw_in_table()"))
         assertTrue(script.contains("ip -6 route add default via 'fe80::2b:d1ff:fecb:c08f' dev \$IFACE metric 100 pref high table \"\$_T\""))
         assertTrue(script.contains("ip -6 route add default via 'fe80::2b:d1ff:fecb:c08f' dev \$IFACE metric 100 table \"\$_T\""))
         assertTrue(script.contains("4.14 内核未启用或限制了独立 IPv6 策略表"))
+
+        // Legacy static IPv4 profile fields must also be ignored by active snapshot matching.
+        val snap = InterfaceSnapshot(
+            interfaceName = "wlan0",
+            isUp = true,
+            ipv4Address = "192.168.1.64",
+            ipv4Gateway = "192.168.1.10",
+            ipv4DnsServers = listOf("192.168.1.10"),
+            ipv6Gateway = "fe80::2b:d1ff:fecb:c08f",
+            ipv6DnsServers = listOf("fe80::2b:d1ff:fecb:c08f"),
+        )
+        assertTrue(WifiAutomationCoordinator.isProfileActiveOnSnapshot(profile, snap))
 
         // Validate POSIX shell syntax for single, auto, and multi-interface scripts.
         val shell = RootShell()

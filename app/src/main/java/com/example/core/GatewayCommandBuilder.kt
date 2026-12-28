@@ -278,13 +278,11 @@ object GatewayCommandBuilder {
         lines += "    LINK_STATE=\"\$(ip link show dev \$IFACE 2>/dev/null | head -n1 || true)\""
         lines += "    ;;"
         lines += "esac"
-        lines += "WAS_LOWER_UP=0"
         lines += "case \"\$LINK_STATE\" in"
         lines += "  *NO-CARRIER*)"
         lines += "    echo \"[WARN] 网卡 \$IFACE 当前无物理链路/未关联 (NO-CARRIER)，写入的路由将标记为 linkdown；请先确认 Wi-Fi 或网线已正常连接\""
         lines += "    ;;"
         lines += "  *LOWER_UP*)"
-        lines += "    WAS_LOWER_UP=1"
         lines += "    ;;"
         lines += "  *)"
         lines += "    if [ -n \"\$LINK_STATE\" ]; then"
@@ -357,105 +355,15 @@ object GatewayCommandBuilder {
         lines += "${indent}echo \"[INFO] iface=\$IFACE ifindex=\${IF_IDX:-unknown} tables=\${ALL_TABLES:-main} table_ids=\${TABLE_IDS:-none} ip_bin=\$( [ -x /system/bin/ip ] && echo /system/bin/ip || command -v ip || echo missing )\""
         lines += ""
 
-        // Step 1: Non-destructive IPv4 address switch
-        if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
-            val ip = profile.ipv4Address.trim()
-            val prefix = profile.ipv4Prefix
-            val newCidr = "$ip/$prefix"
-            lines += "${indent}# 1. 无缝切换静态 IPv4 地址（若已是目标地址则跳过重复写入，避免触发 Android 11 IpClient/netd 断连并重置策略路由表）"
-            lines += "${indent}PRE_V4=\"\$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}' | tr '\\n' ' ' | sed 's/ *\$//')\""
-            lines += "${indent}ADDR_OK=0"
-            lines += "${indent}ADDR_ERR=\"\""
-            lines += "${indent}ADDR_OUT=\"\""
-            lines += "${indent}ADDR_CHANGED=0"
-            lines += "${indent}if [ -n \"\$PRE_V4\" ] && printf '%s\\n' \"\$PRE_V4\" | tr ' ' '\\n' | awk -v t='$newCidr' '\$0==t {f=1} END{exit !f}'; then"
-            lines += "${indent}  ADDR_OK=1"
-            lines += "${indent}  for OLD_ADDR in \$PRE_V4; do"
-            lines += "${indent}    if [ \"\$OLD_ADDR\" != '$newCidr' ]; then"
-            lines += "${indent}      ip -4 addr del \"\$OLD_ADDR\" dev \$IFACE 2>/dev/null || true"
-            lines += "${indent}      ADDR_CHANGED=1"
-            lines += "${indent}    fi"
-            lines += "${indent}  done"
-            lines += "${indent}  if [ \"\$ADDR_CHANGED\" -eq 0 ]; then"
-            lines += "${indent}    echo \"[OK] 内核 IPv4 地址已为 $newCidr（跳过重复写入，避免触发系统重建路由表）\""
-            lines += "${indent}  fi"
-            lines += "${indent}else"
-            lines += "${indent}  ADDR_CHANGED=1"
-            lines += "${indent}  if ADDR_OUT=\"\$(ip -4 addr replace '$newCidr' brd + dev \$IFACE 2>&1)\"; then"
-            lines += "${indent}    ADDR_OK=1"
-            lines += "${indent}  else"
-            lines += "${indent}    [ -n \"\$ADDR_OUT\" ] && ADDR_ERR=\"\$ADDR_OUT\""
-            lines += "${indent}    if ADDR_OUT=\"\$(ip -4 addr add '$newCidr' brd + dev \$IFACE 2>&1)\"; then"
-            lines += "${indent}      ADDR_OK=1"
-            lines += "${indent}    else"
-            lines += "${indent}      [ -n \"\$ADDR_OUT\" ] && ADDR_ERR=\"\$ADDR_OUT\""
-            lines += "${indent}      if ADDR_OUT=\"\$(ip -4 addr replace '$newCidr' dev \$IFACE 2>&1)\"; then"
-            lines += "${indent}        ADDR_OK=1"
-            lines += "${indent}      else"
-            lines += "${indent}        [ -n \"\$ADDR_OUT\" ] && ADDR_ERR=\"\$ADDR_OUT\""
-            lines += "${indent}        if ADDR_OUT=\"\$(ip -4 addr add '$newCidr' dev \$IFACE 2>&1)\"; then"
-            lines += "${indent}          ADDR_OK=1"
-            lines += "${indent}        else"
-            lines += "${indent}          [ -n \"\$ADDR_OUT\" ] && ADDR_ERR=\"\$ADDR_OUT\""
-            lines += "${indent}        fi"
-            lines += "${indent}      fi"
-            lines += "${indent}    fi"
-            lines += "${indent}  fi"
-            lines += "${indent}  if [ \"\$ADDR_OK\" -eq 1 ] && ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk -v t='$newCidr' '\$1==\"inet\" && \$2==t {f=1} END{exit !f}'; then"
-            lines += "${indent}    for OLD_ADDR in \$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}'); do"
-            lines += "${indent}      if [ \"\$OLD_ADDR\" != '$newCidr' ]; then"
-            lines += "${indent}        ip -4 addr del \"\$OLD_ADDR\" dev \$IFACE 2>/dev/null || true"
-            lines += "${indent}      fi"
-            lines += "${indent}    done"
-            lines += "${indent}  elif [ \"\$ADDR_OK\" -eq 0 ]; then"
-            lines += "${indent}    echo \"[WARN] 静态 IPv4 地址写入失败 ($newCidr): \${ADDR_ERR:-未知错误}（已保留原有地址）\""
-            lines += "${indent}  else"
-            lines += "${indent}    echo \"[WARN] 静态 IPv4 地址命令返回成功但内核未保留 ($newCidr): \${ADDR_OUT:-无输出}（可能是网卡正在重连或被系统 IpClient 重置）\""
-            lines += "${indent}  fi"
-            lines += "${indent}fi"
-            lines += "${indent}if [ -z \"\$ALL_TABLES\" ]; then"
-            lines += "${indent}  ALL_TABLES=\"\$(find_tables | tr '\\n' ' ' | sed 's/ *\$//')\""
-            lines += "${indent}  TABLE=\"\$(echo \"\$ALL_TABLES\" | awk '{print \$1}')\""
-            lines += "${indent}fi"
-            lines += "${indent}CUR_V4=\"\$(ip -4 addr show dev \$IFACE scope global 2>/dev/null | awk '/inet /{print \$2}' | tr '\\n' ' ' | sed 's/ *\$//')\""
-            lines += "${indent}if [ -z \"\$CUR_V4\" ]; then"
-            lines += "${indent}  CUR_V4=\"\$(ip -4 addr show dev \$IFACE 2>/dev/null | awk '/inet / && \$2 !~ /^127\\./ {print \$2}' | tr '\\n' ' ' | sed 's/ *\$//')\""
-            lines += "${indent}fi"
-            lines += "${indent}if [ -n \"\$CUR_V4\" ]; then"
-            lines += "${indent}  echo \"[OK] 内核 IPv4 地址: \$CUR_V4\""
-            lines += "${indent}else"
-            lines += "${indent}  echo \"[WARN] 内核 IPv4 地址: 未获取到（请确认 \$IFACE 已连接且静态 IP 配置正确）\""
-            lines += "${indent}fi"
-            lines += "${indent}if [ \"\${ADDR_CHANGED:-0}\" -eq 1 ]; then"
-            lines += "${indent}  POST_LINK=\"\$(ip link show dev \$IFACE 2>/dev/null | head -n1 || true)\""
-            lines += "${indent}  POST_LOST_LINK=0"
-            lines += "${indent}  if [ \"\${WAS_LOWER_UP:-0}\" -eq 1 ]; then"
-            lines += "${indent}    case \"\$POST_LINK\" in *LOWER_UP*) ;; *) POST_LOST_LINK=1 ;; esac"
-            lines += "${indent}  fi"
-            lines += "${indent}  if [ -z \"\$CUR_V4\" ] || [ \"\$POST_LOST_LINK\" -eq 1 ]; then"
-            lines += "${indent}    echo \"[WARN] 检测到修改静态 IPv4 后网卡 \$IFACE 链路中断或地址被清空；部分 Android 11 机型会触发系统 IpClient 重置策略路由表 \$ALL_TABLES（覆盖回主路由网关）。建议在方案中勾选「保持当前 IPv4」，或在系统 Wi-Fi 设置中配置该静态 IP\""
-            lines += "${indent}  fi"
-            lines += "${indent}fi"
-            lines += ""
-        }
-
-        // Step 2: IPv4 gateway (ensure subnet & host route exist in target table + add/onlink/numeric-ID fallbacks)
+        // IPv4 address mutation was intentionally abolished to avoid Android IpClient/netd reconnect loops.
+        // Always retain the current DHCP/router-assigned IPv4 address and only switch gateway & DNS.
+        // Configure IPv4 gateway (ensure host route exists in target table + add/onlink/numeric-ID fallbacks)
         if (v4Gw.isNotEmpty()) {
-            lines += "${indent}# 2. 配置 IPv4 默认网关（先补全直连子网/主机路由，兼容 Linux 4.14 add/replace/onlink 与数字表 ID）"
-            val subnetCidr = if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
-                IpValidator.ipv4NetworkCidr(profile.ipv4Address, profile.ipv4Prefix)
-            } else null
-            val staticIp = if (!profile.keepCurrentIpv4 && profile.ipv4Address.isNotBlank()) {
-                profile.ipv4Address.trim()
-            } else null
-
+            lines += "${indent}# 配置 IPv4 默认网关（保留当前 IPv4 地址，先补全直连主机路由，兼容 Linux 4.14 add/replace/onlink 与数字表 ID）"
             lines += "${indent}try_v4_gw_in_table() {"
             lines += "${indent}  _T=\"\$1\""
             lines += "${indent}  _ERR=\"\""
             lines += "${indent}  _SAW_EXIST=0"
-            if (subnetCidr != null && staticIp != null) {
-                lines += "${indent}  ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' table \"\$_T\" 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link table \"\$_T\" 2>/dev/null || ip -4 route add '$subnetCidr' dev \$IFACE scope link table \"\$_T\" 2>/dev/null || true"
-            }
             lines += "${indent}  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$_T\" 2>/dev/null || ip -4 route add '$v4Gw/32' dev \$IFACE scope link table \"\$_T\" 2>/dev/null || true"
             lines += "${indent}  for _STYLE in r_m a_m r_mo a_mo r_t r_p a_p r_o a_o; do"
             lines += "${indent}    case \"\$_STYLE\" in"
@@ -483,9 +391,6 @@ object GatewayCommandBuilder {
             lines += "${indent}  return 1"
             lines += "${indent}}"
 
-            if (subnetCidr != null && staticIp != null) {
-                lines += "${indent}ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link 2>/dev/null || true"
-            }
             lines += "${indent}ip -4 route replace '$v4Gw/32' dev \$IFACE scope link 2>/dev/null || true"
             lines += "${indent}ROUTE4_ERR=\"\""
             lines += "${indent}if ! ip -4 route replace default via '$v4Gw' dev \$IFACE metric 100 2>/dev/null; then"
@@ -501,9 +406,6 @@ object GatewayCommandBuilder {
             } else {
                 lines += "${indent}for TBL in \$ALL_TABLES; do"
                 lines += "${indent}  if [ -z \"\$TBL\" ] || [ \"\$TBL\" = \"main\" ]; then continue; fi"
-                if (subnetCidr != null && staticIp != null) {
-                    lines += "${indent}  ip -4 route replace '$subnetCidr' dev \$IFACE scope link src '$staticIp' table \"\$TBL\" 2>/dev/null || ip -4 route replace '$subnetCidr' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
-                }
                 lines += "${indent}  ip -4 route replace '$v4Gw/32' dev \$IFACE scope link table \"\$TBL\" 2>/dev/null || true"
                 lines += "${indent}  TARGET_TBL=\"\$TBL\""
                 lines += "${indent}  ROUTE4_ERR=\"\""
