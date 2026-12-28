@@ -352,7 +352,7 @@
     <string name="settings_kernel_item_v4_nat_title">iptables nat 表</string>
     <string name="settings_kernel_item_v4_nat_desc">用于 IPv4 DNS 53 端口 NAT 重定向</string>
     <string name="settings_kernel_item_v6_nat_title">ip6tables nat 表</string>
-    <string name="settings_kernel_item_v6_nat_desc">用于 IPv6 DNS 53 端口 NAT 重定向（Linux 4.14 常见缺失）</string>
+    <string name="settings_kernel_item_v6_nat_desc">用于 IPv6 DNS 53 端口 NAT 重定向</string>
     <string name="settings_kernel_item_ndc_title">ndc resolver setnetdns</string>
     <string name="settings_kernel_item_ndc_desc">旧版系统 DNS 接口（Android 10+ 移除后改用 NAT 重定向）</string>
     <string name="settings_kernel_auto_skip_note">说明：检测为“不支持”的功能将在应用方案和自动匹配时直接跳过，避免重复失败或多余告警；点击任一检查项可展开查看具体内核配置与探测结果。</string>
