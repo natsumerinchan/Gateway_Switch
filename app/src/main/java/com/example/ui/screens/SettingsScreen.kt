@@ -69,10 +69,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.os.Build
 import com.example.BuildConfig
 import com.example.R
 import com.example.core.KernelCapabilities
 import com.example.core.KernelCapabilityChecker
+import com.example.core.KernelCapabilityDisplayState
 import com.example.core.KernelCapabilityKey
 import com.example.core.KernelConfigEntry
 import com.example.core.KernelConfigValueState
@@ -999,14 +1001,29 @@ private fun KernelCapabilitiesCard(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                    val unsupportedCount = capabilities.unsupportedCount(Build.VERSION.SDK_INT)
+                    val deprecatedCount = capabilities.deprecatedCount(Build.VERSION.SDK_INT)
                     Text(
-                        text = stringResource(
-                            R.string.settings_kernel_summary_counts,
-                            capabilities.supportedCount,
-                            capabilities.unsupportedCount,
-                        ),
+                        text = when {
+                            deprecatedCount > 0 && unsupportedCount > 0 -> stringResource(
+                                R.string.settings_kernel_summary_counts_with_deprecated,
+                                capabilities.supportedCount,
+                                unsupportedCount,
+                                deprecatedCount,
+                            )
+                            deprecatedCount > 0 -> stringResource(
+                                R.string.settings_kernel_summary_counts_deprecated_only,
+                                capabilities.supportedCount,
+                                deprecatedCount,
+                            )
+                            else -> stringResource(
+                                R.string.settings_kernel_summary_counts,
+                                capabilities.supportedCount,
+                                unsupportedCount,
+                            )
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (capabilities.unsupportedCount > 0) StatusWarning else StatusSuccess,
+                        color = if (unsupportedCount > 0) StatusWarning else StatusSuccess,
                     )
                     Text(
                         text = if (configSourceLabel != null) {
@@ -1072,7 +1089,8 @@ private fun KernelCapabilitiesCard(
                     key = key,
                     title = stringResource(titleRes),
                     description = stringResource(descRes),
-                    supported = capabilities?.supportStateFor(key),
+                    displayState = capabilities?.displayStateFor(key, Build.VERSION.SDK_INT)
+                        ?: KernelCapabilityDisplayState.UNKNOWN,
                     hasChecked = capabilities?.hasAnyChecked == true,
                     configEntries = capabilities?.configEntriesFor(key)
                         ?: key.configKeys.map { KernelConfigEntry(name = it, rawValue = null) },
@@ -1100,7 +1118,7 @@ private fun KernelCapabilityRow(
     key: KernelCapabilityKey,
     title: String,
     description: String,
-    supported: Boolean?,
+    displayState: KernelCapabilityDisplayState,
     hasChecked: Boolean,
     configEntries: List<KernelConfigEntry>,
     hasKernelConfigData: Boolean,
@@ -1109,15 +1127,22 @@ private fun KernelCapabilityRow(
     showDivider: Boolean = true,
     onToggleExpand: () -> Unit,
 ) {
-    val pillColor = when (supported) {
-        true -> StatusSuccess
-        false -> StatusWarning
-        null -> MaterialTheme.colorScheme.onSurfaceVariant
+    val pillColor = when (displayState) {
+        KernelCapabilityDisplayState.SUPPORTED -> StatusSuccess
+        KernelCapabilityDisplayState.UNSUPPORTED -> StatusWarning
+        KernelCapabilityDisplayState.DEPRECATED -> MaterialTheme.colorScheme.onSurfaceVariant
+        KernelCapabilityDisplayState.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val pillText = when (supported) {
-        true -> stringResource(R.string.settings_kernel_status_supported)
-        false -> stringResource(R.string.settings_kernel_status_unsupported)
-        null -> stringResource(R.string.settings_kernel_status_unknown)
+    val pillText = when (displayState) {
+        KernelCapabilityDisplayState.SUPPORTED -> stringResource(R.string.settings_kernel_status_supported)
+        KernelCapabilityDisplayState.UNSUPPORTED -> stringResource(R.string.settings_kernel_status_unsupported)
+        KernelCapabilityDisplayState.DEPRECATED -> stringResource(R.string.settings_kernel_status_deprecated)
+        KernelCapabilityDisplayState.UNKNOWN -> stringResource(R.string.settings_kernel_status_unknown)
+    }
+    val titleColor = if (displayState == KernelCapabilityDisplayState.DEPRECATED) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onSurface
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1146,7 +1171,7 @@ private fun KernelCapabilityRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = titleColor,
                 )
                 Text(
                     text = description,
@@ -1230,7 +1255,13 @@ private fun KernelCapabilityRow(
                             }
                         } else {
                             Text(
-                                text = stringResource(R.string.settings_kernel_detail_userspace_note),
+                                text = stringResource(
+                                    if (displayState == KernelCapabilityDisplayState.DEPRECATED) {
+                                        R.string.settings_kernel_detail_ndc_deprecated_note
+                                    } else {
+                                        R.string.settings_kernel_detail_userspace_note
+                                    },
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

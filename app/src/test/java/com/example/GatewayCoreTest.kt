@@ -8,6 +8,7 @@ import com.example.core.IpValidator
 import com.example.core.Ipv6AddressScope
 import com.example.core.KernelCapabilities
 import com.example.core.KernelCapabilityChecker
+import com.example.core.KernelCapabilityDisplayState
 import com.example.core.KernelCapabilityKey
 import com.example.core.KernelConfigValueState
 import com.example.core.MacAddressMode
@@ -1362,7 +1363,40 @@ class GatewayCoreTest {
         assertEquals(false, caps.ipv6NatSupported)
         assertEquals(false, caps.ndcSetNetDnsSupported)
         assertEquals(5, caps.supportedCount)
-        assertEquals(2, caps.unsupportedCount)
+        assertEquals(1, caps.unsupportedCount)
+        assertEquals(1, caps.deprecatedCount)
+        assertTrue(caps.isNdcDeprecated())
+        assertEquals(
+            KernelCapabilityDisplayState.DEPRECATED,
+            caps.displayStateFor(KernelCapabilityKey.NDC_SETNETDNS),
+        )
+        assertEquals(
+            KernelCapabilityDisplayState.UNSUPPORTED,
+            caps.displayStateFor(KernelCapabilityKey.IPV6_NAT),
+        )
+        // Older Android (SDK < 29) treats missing ndc as UNSUPPORTED instead of DEPRECATED.
+        val legacyCaps = caps.copy(
+            probeDetails = caps.probeDetails + (
+                KernelCapabilityKey.NDC_SETNETDNS.id to "SDK=28 | /system/bin/ndc | 500 0 Command not recognized"
+            ),
+        )
+        assertFalse(legacyCaps.isNdcDeprecated())
+        assertEquals(
+            KernelCapabilityDisplayState.UNSUPPORTED,
+            legacyCaps.displayStateFor(KernelCapabilityKey.NDC_SETNETDNS),
+        )
+        assertEquals(2, legacyCaps.unsupportedCount)
+        assertEquals(0, legacyCaps.deprecatedCount)
+        // Fallback to passed deviceSdkInt when probe details omit SDK=...
+        val noDetailCaps = caps.copy(probeDetails = emptyMap())
+        assertEquals(
+            KernelCapabilityDisplayState.DEPRECATED,
+            noDetailCaps.displayStateFor(KernelCapabilityKey.NDC_SETNETDNS, deviceSdkInt = 34),
+        )
+        assertEquals(
+            KernelCapabilityDisplayState.UNSUPPORTED,
+            noDetailCaps.displayStateFor(KernelCapabilityKey.NDC_SETNETDNS, deviceSdkInt = 28),
+        )
         assertTrue(caps.shouldSkipIpv6Nat)
         assertTrue(caps.shouldSkipNdcSetNetDns)
         assertFalse(caps.shouldSkipIpv4Nat)

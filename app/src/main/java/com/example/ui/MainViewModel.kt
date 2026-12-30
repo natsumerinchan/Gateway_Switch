@@ -454,10 +454,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (!silent) {
-                    val msg = if (caps.unsupportedCount == 0) {
-                        str(R.string.msg_kernel_check_all_ok, caps.supportedCount)
-                    } else {
-                        str(R.string.msg_kernel_check_done, caps.supportedCount, caps.unsupportedCount)
+                    val unsupported = caps.unsupportedCount(Build.VERSION.SDK_INT)
+                    val deprecated = caps.deprecatedCount(Build.VERSION.SDK_INT)
+                    val msg = when {
+                        unsupported == 0 && deprecated == 0 ->
+                            str(R.string.msg_kernel_check_all_ok, caps.supportedCount)
+                        unsupported == 0 ->
+                            str(R.string.msg_kernel_check_done_deprecated_only, caps.supportedCount, deprecated)
+                        deprecated > 0 ->
+                            str(R.string.msg_kernel_check_done_with_deprecated, caps.supportedCount, unsupported, deprecated)
+                        else ->
+                            str(R.string.msg_kernel_check_done, caps.supportedCount, unsupported)
                     }
                     _toastMessage.tryEmit(msg)
                 }

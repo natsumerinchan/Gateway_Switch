@@ -338,8 +338,11 @@
     <string name="settings_kernel_last_checked">上次检查：%1$s</string>
     <string name="settings_kernel_never_checked">尚未检查，点击下方按钮开始检测</string>
     <string name="settings_kernel_summary_counts">支持 %1$d 项 · 不支持（自动忽略）%2$d 项</string>
+    <string name="settings_kernel_summary_counts_deprecated_only">支持 %1$d 项 · 已废弃 %2$d 项</string>
+    <string name="settings_kernel_summary_counts_with_deprecated">支持 %1$d 项 · 不支持（自动忽略）%2$d 项 · 已废弃 %3$d 项</string>
     <string name="settings_kernel_status_supported">支持</string>
     <string name="settings_kernel_status_unsupported">不支持 · 已忽略</string>
+    <string name="settings_kernel_status_deprecated">已废弃</string>
     <string name="settings_kernel_status_unknown">未检测</string>
     <string name="settings_kernel_item_ip_title">iproute2 (ip)</string>
     <string name="settings_kernel_item_ip_desc">基础路由与网卡地址管理命令</string>
@@ -360,6 +363,7 @@
     <string name="settings_kernel_config_source_unavailable">未读取到 /proc/config.gz（内核未开启 IKCONFIG）</string>
     <string name="settings_kernel_detail_configs_title">相关内核配置（Kconfig）</string>
     <string name="settings_kernel_detail_userspace_note">该项为用户态系统命令/接口，不对应单一内核 CONFIG_ 宏。</string>
+    <string name="settings_kernel_detail_ndc_deprecated_note">Android 10+ 已在系统层面移除 ndc resolver setnetdns 命令（非内核配置缺失，无法通过开启内核选项恢复），本工具已自动改用内核 NAT DNS 重定向。</string>
     <string name="settings_kernel_detail_probe_title">实时探测结果</string>
     <string name="settings_kernel_detail_not_checked">尚未执行检查，点击上方按钮开始检测以获取具体内核配置。</string>
     <string name="settings_kernel_detail_probe_empty">暂无探测输出（请重新检查以刷新详情）</string>
@@ -367,6 +371,8 @@
     <string name="settings_kernel_expand_desc">展开查看 %1$s 的具体内核配置</string>
     <string name="settings_kernel_collapse_desc">收起 %1$s 的具体内核配置</string>
     <string name="msg_kernel_check_done">内核检查完成：支持 %1$d 项，不支持 %2$d 项（已自动忽略）</string>
+    <string name="msg_kernel_check_done_deprecated_only">内核检查完成：支持 %1$d 项，已废弃 %2$d 项</string>
+    <string name="msg_kernel_check_done_with_deprecated">内核检查完成：支持 %1$d 项，不支持 %2$d 项（已自动忽略），已废弃 %3$d 项</string>
     <string name="msg_kernel_check_all_ok">内核检查完成：全部 %1$d 项功能均支持</string>
     <string name="msg_kernel_check_failed">内核配置/系统接口检查失败：%1$s</string>
 

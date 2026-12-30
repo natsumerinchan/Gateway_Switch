@@ -81,6 +81,13 @@ enum class KernelConfigValueState {
     UNKNOWN,
 }
 
+enum class KernelCapabilityDisplayState {
+    SUPPORTED,
+    UNSUPPORTED,
+    DEPRECATED,
+    UNKNOWN,
+}
+
 data class KernelConfigEntry(
     val name: String,
     val rawValue: String?,
@@ -149,8 +156,44 @@ data class KernelCapabilities(
             ndcSetNetDnsSupported,
         )
 
+    val probedNdcSdk: Int?
+        get() = NDC_SDK_REGEX.find(probeDetails[KernelCapabilityKey.NDC_SETNETDNS.id].orEmpty())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+
+    fun isNdcDeprecated(deviceSdkInt: Int? = null): Boolean {
+        if (ndcSetNetDnsSupported != false) return false
+        val effectiveSdk = probedNdcSdk ?: deviceSdkInt
+        return effectiveSdk != null && effectiveSdk >= NDC_DEPRECATED_MIN_SDK
+    }
+
+    fun displayStateFor(
+        key: KernelCapabilityKey,
+        deviceSdkInt: Int? = null,
+    ): KernelCapabilityDisplayState = when (supportStateFor(key)) {
+        true -> KernelCapabilityDisplayState.SUPPORTED
+        false -> if (key == KernelCapabilityKey.NDC_SETNETDNS && isNdcDeprecated(deviceSdkInt)) {
+            KernelCapabilityDisplayState.DEPRECATED
+        } else {
+            KernelCapabilityDisplayState.UNSUPPORTED
+        }
+        null -> KernelCapabilityDisplayState.UNKNOWN
+    }
+
     val supportedCount: Int get() = allFlags.count { it == true }
-    val unsupportedCount: Int get() = allFlags.count { it == false }
+    val unsupportedCount: Int get() = unsupportedCount(deviceSdkInt = null)
+    val deprecatedCount: Int get() = deprecatedCount(deviceSdkInt = null)
+
+    fun unsupportedCount(deviceSdkInt: Int?): Int =
+        KernelCapabilityKey.entries.count {
+            displayStateFor(it, deviceSdkInt) == KernelCapabilityDisplayState.UNSUPPORTED
+        }
+
+    fun deprecatedCount(deviceSdkInt: Int?): Int =
+        KernelCapabilityKey.entries.count {
+            displayStateFor(it, deviceSdkInt) == KernelCapabilityDisplayState.DEPRECATED
+        }
 
     val shouldSkipIpv4PolicyTables: Boolean get() = ipv4PolicyRouting == false
     val shouldSkipIpv6: Boolean get() = ipv6Supported == false
@@ -167,6 +210,11 @@ data class KernelCapabilities(
         KernelCapabilityKey.IPV4_NAT -> ipv4NatSupported
         KernelCapabilityKey.IPV6_NAT -> ipv6NatSupported
         KernelCapabilityKey.NDC_SETNETDNS -> ndcSetNetDnsSupported
+    }
+
+    companion object {
+        const val NDC_DEPRECATED_MIN_SDK = 29
+        private val NDC_SDK_REGEX = Regex("""\bSDK=(\d+)\b""")
     }
 
     fun configEntriesFor(key: KernelCapabilityKey): List<KernelConfigEntry> =
