@@ -63,7 +63,8 @@ object VpnController {
     private val COMPONENT_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+/[A-Za-z0-9_.$]+$")
     private val IFACE_REGEX = Regex("^[A-Za-z0-9._-]{1,15}$")
     private val CONN_IFACE_REGEX = Regex("""InterfaceName:\s*([A-Za-z0-9._-]{1,15})""")
-    private val MGR_PACKAGE_REGEX = Regex("""(?:mPackage|Package)\s*[:=]\s*([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)""")
+    private val MGR_PACKAGE_REGEX = Regex("""(?:mPackage|packageName|Package)\s*[:=]\s*([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)""")
+    private val MGR_IFACE_REGEX = Regex("""(?:mInterface|mInterfaceName|InterfaceName)\s*[:=]\s*([A-Za-z0-9._-]{1,15})""")
     private val SVC_COMPONENT_REGEX = Regex("""\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+/[A-Za-z0-9_.$]+)\b""")
 
     fun isValidPackageName(value: String): Boolean = PACKAGE_REGEX.matches(value.trim())
@@ -101,41 +102,76 @@ object VpnController {
         "[ \"\$LD\" = \"null\" ] && LD=\"\"",
         "echo \"ALWAYS_ON_APP=\$AON\"",
         "echo \"ALWAYS_ON_LOCKDOWN=\$LD\"",
-        "IFACES=\"\$(ip -o link show 2>/dev/null | awk -F': ' '{print \$2}' | cut -d'@' -f1 | grep -E '^(tun|wg|ppp|tap)[0-9]*\$' || true)\"",
-        "for IF in \$IFACES; do",
-        "  FLAG=\"\$(ip link show dev \"\$IF\" 2>/dev/null | head -n1 || true)\"",
-        "  case \"\$FLAG\" in",
-        "    *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*)",
-        "      echo \"VPN_IFACE=\$IF\"",
-        "      ;;",
+        "# Detect UP TUN/TAP/WireGuard/PPP interfaces including custom-renamed ones (via /sys/class/net/*/tun_flags)",
+        "for IF in \$(ip -o link show 2>/dev/null | awk -F': ' '{print \$2}' | cut -d'@' -f1); do",
+        "  case \"\$IF\" in",
+        "    lo|dummy*|wlan*|eth*|rmnet*|ccmni*|p2p*|rndis*|usb*) continue ;;",
         "  esac",
+        "  IS_TUN=0",
+        "  if [ -e \"/sys/class/net/\$IF/tun_flags\" ]; then",
+        "    IS_TUN=1",
+        "  else",
+        "    case \"\$IF\" in",
+        "      tun[0-9]*|wg[0-9]*|ppp[0-9]*|tap[0-9]*) IS_TUN=1 ;;",
+        "    esac",
+        "  fi",
+        "  if [ \"\$IS_TUN\" -eq 1 ]; then",
+        "    FLAG=\"\$(ip link show dev \"\$IF\" 2>/dev/null | head -n1 || true)\"",
+        "    case \"\$FLAG\" in",
+        "      *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) echo \"VPN_IFACE=\$IF\" ;;",
+        "    esac",
+        "  fi",
         "done",
+        "# Collect complete active VPN NetworkAgentInfo blocks (compatible with Android 7-16 formats)",
         "CONN_DUMP=\"\$(dumpsys connectivity 2>/dev/null || true)\"",
-        "printf '%s\\n' \"\$CONN_DUMP\" | awk '",
-        "  /type: VPN|TRANSPORT_VPN|TRANSPORTS: VPN|\\[VPN\\]/ { in_vpn=1; buf=\$0; next }",
-        "  in_vpn && (/NetworkAgentInfo\\{|RequestId:/) && length(buf) > 0 { print \"VPN_CONN=\" buf; in_vpn=0; buf=\"\" }",
-        "  in_vpn { buf = buf \" \" \$0; if (length(buf) > 1200) { print \"VPN_CONN=\" buf; in_vpn=0; buf=\"\" } }",
-        "  END { if (in_vpn && length(buf) > 0) print \"VPN_CONN=\" buf }",
-        "' | head -n 4",
-        "VPN_DUMP=\"\$(dumpsys vpn_management 2>/dev/null | head -n 120 || true)\"",
+        "VPN_BLOCKS=\"\$(printf '%s\\n' \"\$CONN_DUMP\" | awk '",
+        "  function flush_block() {",
+        "    if (block != \"\") {",
+        "      b = tolower(block)",
+        "      if (b !~ /state: disconnected|ni\\{vpn disconnected/ && (b ~ /type: vpn.*connected/ || b ~ /ni\\{vpn connected/ || b ~ /transports:[[:space:]]*([a-z0-9_]+\\|)*vpn([^a-z0-9_]|$)/ || b ~ /transport_vpn/)) {",
+        "        print block",
+        "      }",
+        "    }",
+        "    block = \"\"",
+        "  }",
+        "  /^[[:space:]]*NetworkAgentInfo\\{/ { flush_block(); block = \$0; next }",
+        "  block != \"\" {",
+        "    if (\$0 ~ /^[[:space:]]*\$/) { flush_block() }",
+        "    else if (length(block) < 6144) { block = block \" \" \$0 }",
+        "  }",
+        "  END { flush_block() }",
+        "' | head -n 4 || true)\"",
+        "if [ -n \"\$VPN_BLOCKS\" ]; then",
+        "  printf '%s\\n' \"\$VPN_BLOCKS\" | while IFS= read -r VL; do",
+        "    [ -n \"\$VL\" ] && echo \"VPN_CONN=\$VL\"",
+        "  done",
+        "fi",
+        "# Inspect dumpsys vpn_management (Android 11+) and fallback dumpsys vpn",
+        "VPN_DUMP=\"\$(dumpsys vpn_management 2>/dev/null | head -n 160 || true)\"",
+        "[ -z \"\$VPN_DUMP\" ] && VPN_DUMP=\"\$(dumpsys vpn 2>/dev/null | head -n 120 || true)\"",
         "if [ -n \"\$VPN_DUMP\" ]; then",
-        "  printf '%s\\n' \"\$VPN_DUMP\" | grep -E 'mPackage|mConfig|mAlwaysOn|Legacy VPN|mInterface|Package:' | head -n 20 | while IFS= read -r L; do",
+        "  printf '%s\\n' \"\$VPN_DUMP\" | grep -E 'mPackage|packageName|mConfig|mAlwaysOn|Legacy VPN|mInterface|Package:' | head -n 24 | while IFS= read -r L; do",
         "    echo \"VPN_MGR=\$L\"",
         "  done",
         "fi",
+        "# Inspect running VPN services (BIND_VPN_SERVICE / android.net.VpnService / *VpnService|*VPNService)",
         "SVC_DUMP=\"\$(dumpsys activity services 2>/dev/null || true)\"",
         "printf '%s\\n' \"\$SVC_DUMP\" | awk '",
-        "  /\\* ServiceRecord\\{/ { rec=\$0; action=\"\"; perm=\"\"; app=\"\"; next }",
+        "  function flush_svc() {",
+        "    if (rec != \"\" && (action == \"1\" || perm == \"1\" || name_vpn == \"1\") && running == \"1\") {",
+        "      print \"VPN_SVC=\" rec",
+        "    }",
+        "    rec=\"\"; action=\"\"; perm=\"\"; name_vpn=\"\"; running=\"\"",
+        "  }",
+        "  /\\* ServiceRecord\\{/ { flush_svc(); rec=\$0; if (tolower(\$0) ~ /vpnservice/) name_vpn=\"1\"; next }",
         "  rec != \"\" && /intent=.*android\\.net\\.VpnService/ { action=\"1\" }",
         "  rec != \"\" && /permission=android\\.permission\\.BIND_VPN_SERVICE/ { perm=\"1\" }",
-        "  rec != \"\" && /app=ProcessRecord/ { app=\"1\" }",
-        "  rec != \"\" && /^ *\$/ {",
-        "    if ((action == \"1\" || perm == \"1\") && app == \"1\") print \"VPN_SVC=\" rec",
-        "    rec=\"\"; action=\"\"; perm=\"\"; app=\"\"",
-        "  }",
-        "  END { if (rec != \"\" && (action == \"1\" || perm == \"1\") && app == \"1\") print \"VPN_SVC=\" rec }",
+        "  rec != \"\" && /(app=ProcessRecord|isForeground=true|startRequested=true)/ { running=\"1\" }",
+        "  rec != \"\" && /^[[:space:]]*\$/ { flush_svc() }",
+        "  END { flush_svc() }",
         "' | head -n 8",
-        "UIDS=\"\$(printf '%s\\n' \"\$CONN_DUMP\" | awk '/type: VPN|TRANSPORT_VPN|TRANSPORTS: VPN/ { in_v=1 } in_v { print } in_v && /\\}/ { in_v=0 }' | grep -oE '(ownerUid|mOwnerUid|uid)[=: ]+[0-9]+' | grep -oE '[0-9]+' | sort -u | head -n 4 || true)\"",
+        "# Resolve VPN owner UID from matched NetworkAgentInfo blocks (handles OwnerUid / ownerUid / mOwnerUid / AdministratorUids)",
+        "UIDS=\"\$(printf '%s\\n' \"\$VPN_BLOCKS\" | grep -oE '([Oo]wner[Uu]id|mOwnerUid|[Aa]dmin(istrator)?[Uu]ids)[=: \\[]+[0-9]+' | grep -oE '[0-9]+' | sort -u | head -n 4 || true)\"",
         "for UID in \$UIDS; do",
         "  if [ -n \"\$UID\" ] && [ \"\$UID\" != \"0\" ] && [ \"\$UID\" != \"1000\" ]; then",
         "    PKG=\"\$(cmd package list packages --uid \"\$UID\" 2>/dev/null | sed 's/^package://; s/ .*//' | head -n 1 || true)\"",
@@ -176,7 +212,12 @@ object VpnController {
                         if (isValidInterface(iface)) interfaces.add(iface)
                     }
                 }
-                "VPN_MGR" -> mgrLines.add(value)
+                "VPN_MGR" -> {
+                    mgrLines.add(value)
+                    MGR_IFACE_REGEX.find(value)?.groupValues?.getOrNull(1)?.let { iface ->
+                        if (isValidInterface(iface)) interfaces.add(iface)
+                    }
+                }
                 "VPN_SVC" -> {
                     SVC_COMPONENT_REGEX.findAll(value).forEach { m ->
                         val comp = m.groupValues[1]
@@ -250,9 +291,16 @@ object VpnController {
         selfPackageName: String = "",
     ): Result<String> {
         val pkg = info.packageName.trim()
+        val comp = info.serviceComponent.trim()
         val iface = info.interfaceName.trim()
         if (pkg.isNotEmpty() && (!isValidPackageName(pkg) || pkg == selfPackageName)) {
             return Result.failure(IllegalArgumentException("Invalid or protected VPN package: $pkg"))
+        }
+        if (comp.isNotEmpty()) {
+            val compPkg = comp.substringBefore('/')
+            if (!isValidComponent(comp) || compPkg == selfPackageName) {
+                return Result.failure(IllegalArgumentException("Invalid or protected VPN component: $comp"))
+            }
         }
         if (iface.isNotEmpty() && !isValidInterface(iface)) {
             return Result.failure(IllegalArgumentException("Invalid VPN interface: $iface"))
@@ -264,6 +312,7 @@ object VpnController {
             "if [ -x /system/bin/ip ]; then",
             "  ip() { /system/bin/ip \"\$@\"; }",
             "fi",
+            "echo \"[INFO] VPN 检测详情: iface=${iface.ifBlank { "unknown" }} pkg=${pkg.ifBlank { "unknown" }} comp=${comp.ifBlank { "none" }} alwaysOn=${if (info.isAlwaysOn) "1" else "0"} legacy=${if (info.isLegacy) "1" else "0"}\"",
             "vpn_tunnel_up() {",
         )
         if (iface.isNotEmpty()) {
@@ -271,9 +320,17 @@ object VpnController {
             lines += "  case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac"
             lines += "  return 1"
         } else {
-            lines += "  for _IF in \$(ip -o link show 2>/dev/null | awk -F': ' '{print \$2}' | cut -d'@' -f1 | grep -E '^(tun|wg|ppp|tap)[0-9]*\$' || true); do"
-            lines += "    _F=\"\$(ip link show dev \"\$_IF\" 2>/dev/null | head -n1 || true)\""
-            lines += "    case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac"
+            lines += "  for _IF in \$(ip -o link show 2>/dev/null | awk -F': ' '{print \$2}' | cut -d'@' -f1); do"
+            lines += "    if [ -e \"/sys/class/net/\$_IF/tun_flags\" ]; then"
+            lines += "      _F=\"\$(ip link show dev \"\$_IF\" 2>/dev/null | head -n1 || true)\""
+            lines += "      case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac"
+            lines += "    else"
+            lines += "      case \"\$_IF\" in tun[0-9]*|wg[0-9]*|ppp[0-9]*|tap[0-9]*)"
+            lines += "        _F=\"\$(ip link show dev \"\$_IF\" 2>/dev/null | head -n1 || true)\""
+            lines += "        case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac"
+            lines += "        ;;"
+            lines += "      esac"
+            lines += "    fi"
             lines += "  done"
             lines += "  return 1"
         }
@@ -288,11 +345,14 @@ object VpnController {
         }
 
         if (pkg.isNotEmpty()) {
+            if (comp.isNotEmpty()) {
+                lines += "am stopservice -n '$comp' >/dev/null 2>&1 || true"
+            }
             lines += "am force-stop '$pkg' >/dev/null 2>&1 || true"
             lines += "echo \"[OK] 已停止 VPN 应用: $pkg\""
         } else if (iface.isNotEmpty()) {
             lines += "ip link set dev '$iface' down 2>/dev/null || true"
-            lines += "echo \"[INFO] 已尝试关闭 VPN 网卡: $iface（系统/旧版 VPN 无应用包名，断开 Wi-Fi 后可能需要手动重连）\""
+            lines += "echo \"[WARN] 未解析到 VPN 应用包名，仅关闭了网卡 $iface（VPN 应用界面可能仍显示运行；断开 Wi-Fi 后可能需要手动重连）\""
         } else {
             lines += "echo \"[WARN] 未定位到具体 VPN 应用或隧道网卡\""
             return Result.success(lines.joinToString("\n"))
@@ -317,6 +377,7 @@ object VpnController {
     ): Result<String> {
         val pkg = saved.packageName.trim()
         val comp = saved.serviceComponent.trim()
+        val iface = saved.interfaceName.trim()
         if (pkg.isNotEmpty() && (!isValidPackageName(pkg) || pkg == selfPackageName)) {
             return Result.failure(IllegalArgumentException("Invalid or protected VPN package: $pkg"))
         }
@@ -326,6 +387,9 @@ object VpnController {
                 return Result.failure(IllegalArgumentException("Invalid or protected VPN component: $comp"))
             }
         }
+        if (iface.isNotEmpty() && !isValidInterface(iface)) {
+            return Result.failure(IllegalArgumentException("Invalid VPN interface: $iface"))
+        }
 
         val lines = mutableListOf(
             "#!/system/bin/sh",
@@ -334,11 +398,25 @@ object VpnController {
             "  ip() { /system/bin/ip \"\$@\"; }",
             "fi",
             "vpn_is_up() {",
-            "  for _IF in \$(ip -o link show 2>/dev/null | awk -F': ' '{print \$2}' | cut -d'@' -f1 | grep -E '^(tun|wg|ppp|tap)[0-9]*\$' || true); do",
-            "    _F=\"\$(ip link show dev \"\$_IF\" 2>/dev/null | head -n1 || true)\"",
-            "    case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac",
+        )
+        if (iface.isNotEmpty()) {
+            lines += "  _F=\"\$(ip link show dev '$iface' 2>/dev/null | head -n1 || true)\""
+            lines += "  case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac"
+        }
+        lines += listOf(
+            "  for _IF in \$(ip -o link show 2>/dev/null | awk -F': ' '{print \$2}' | cut -d'@' -f1); do",
+            "    if [ -e \"/sys/class/net/\$_IF/tun_flags\" ]; then",
+            "      _F=\"\$(ip link show dev \"\$_IF\" 2>/dev/null | head -n1 || true)\"",
+            "      case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac",
+            "    else",
+            "      case \"\$_IF\" in tun[0-9]*|wg[0-9]*|ppp[0-9]*|tap[0-9]*)",
+            "        _F=\"\$(ip link show dev \"\$_IF\" 2>/dev/null | head -n1 || true)\"",
+            "        case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac",
+            "        ;;",
+            "      esac",
+            "    fi",
             "  done",
-            "  dumpsys connectivity 2>/dev/null | grep -qE 'type: VPN.*state: CONNECTED|TRANSPORTS: VPN' && return 0",
+            "  dumpsys connectivity 2>/dev/null | grep -qE 'type: VPN.*CONNECTED|ni\\{VPN CONNECTED|[Tt]ransports:[[:space:]]*([A-Za-z0-9_]+\\|)*VPN([^A-Za-z0-9_]|$)|TRANSPORT_VPN' && return 0",
             "  return 1",
             "}",
             "if vpn_is_up; then",

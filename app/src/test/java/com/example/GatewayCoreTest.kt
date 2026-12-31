@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.ActiveVpnInfo
 import com.example.core.DnsQueryClient
 import com.example.core.GatewayCommandBuilder
 import com.example.core.GatewayProfile
@@ -1611,6 +1612,114 @@ class GatewayCoreTest {
                 lastRestoredAtMs = 0L,
             ),
         )
+    }
+
+    @Test
+    fun vpnControllerHandlesCustomRenamedIfaceAndAndroid12PlusFormats() = runBlocking {
+        val selfPkg = "com.aistudio.gatewayswitch.rkpwzm"
+        val singBoxPkg = "io.nekohasekai.sfa"
+        val singBoxComp = "$singBoxPkg/.bg.VPNService"
+
+        // Simulate Android 12-16 single-line/long NetworkAgentInfo output for sing-box with custom iface "celica0".
+        val android14Output = """
+            VPN_IFACE=celica0
+            VPN_CONN=NetworkAgentInfo{network{104} handle{449918078989} ni{VPN CONNECTED extra: VPN:0} lp{{InterfaceName: celica0 LinkAddresses: [ 172.19.0.1/30 ]}} nc{[ Transports: VPN Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&VALIDATED OwnerUid: 10256 AdminUids: [10256] ]}}
+            VPN_SVC=* ServiceRecord{a1b2c3 u0 $singBoxComp}
+            VPN_UID_PKG=10256:$singBoxPkg
+        """.trimIndent()
+        val active = VpnController.parseInspectOutput(
+            output = android14Output,
+            connectivityFallbackActive = true,
+            connectivityFallbackIface = "celica0",
+            selfPackageName = selfPkg,
+        )
+        assertTrue(active.isActive)
+        assertEquals("celica0", active.interfaceName)
+        assertEquals(singBoxPkg, active.packageName)
+        assertEquals(singBoxComp, active.serviceComponent)
+        assertFalse(active.isLegacy)
+
+        // Ensure dumpsys vpn_management interface extraction works for custom names too.
+        val mgrOnly = VpnController.parseInspectOutput(
+            output = """
+                VPN_MGR=packageName=$singBoxPkg
+                VPN_MGR=mInterface=celica0
+            """.trimIndent(),
+            selfPackageName = selfPkg,
+        )
+        assertTrue(mgrOnly.isActive)
+        assertEquals("celica0", mgrOnly.interfaceName)
+        assertEquals(singBoxPkg, mgrOnly.packageName)
+
+        // Inspect script must probe tun_flags, OwnerUid, and dumpsys vpn_management, and avoid naive NOT_VPN match.
+        val inspectScript = VpnController.buildInspectScript()
+        assertTrue(inspectScript.contains("tun_flags"))
+        assertTrue(inspectScript.contains("[Oo]wner[Uu]id"))
+        assertTrue(inspectScript.contains("dumpsys vpn_management"))
+        assertFalse(inspectScript.contains("transports:[^]]*vpn"))
+
+        // Disconnect script with resolved package/component logs details, stops service before force-stop, and skips raw ip link down.
+        val disconnectScript = VpnController.buildDisconnectScript(active, selfPkg).getOrThrow()
+        assertTrue(disconnectScript.contains("[INFO] VPN 检测详情: iface=celica0 pkg=$singBoxPkg comp=$singBoxComp"))
+        val stopSvcIdx = disconnectScript.indexOf("am stopservice -n '$singBoxComp'")
+        val forceStopIdx = disconnectScript.indexOf("am force-stop '$singBoxPkg'")
+        assertTrue("Expected am stopservice before am force-stop", stopSvcIdx in 0 until forceStopIdx)
+        assertFalse(disconnectScript.contains("ip link set dev 'celica0' down"))
+
+        // Fallback disconnect when package is unknown logs explicit warning and brings down celica0.
+        val ifaceOnlyDisconnect = VpnController.buildDisconnectScript(
+            ActiveVpnInfo(isActive = true, interfaceName = "celica0"),
+            selfPkg,
+        ).getOrThrow()
+        assertTrue(ifaceOnlyDisconnect.contains("ip link set dev 'celica0' down"))
+        assertTrue(ifaceOnlyDisconnect.contains("[WARN] 未解析到 VPN 应用包名"))
+
+        // Guard against invalid or self-package serviceComponent.
+        assertTrue(
+            VpnController.buildDisconnectScript(
+                active.copy(serviceComponent = "$singBoxPkg/.VPN;reboot"),
+                selfPkg,
+            ).isFailure,
+        )
+        assertTrue(
+            VpnController.buildDisconnectScript(
+                active.copy(serviceComponent = "$selfPkg/.FakeVpnService"),
+                selfPkg,
+            ).isFailure,
+        )
+
+        // Restore script checks saved custom iface, tun_flags, and avoids matching NOT_VPN.
+        val saved = SavedVpnState.fromActive(active, ssid = "HomeWiFi", nowMillis = 1000L)
+        val restoreScript = VpnController.buildRestoreScript(saved, selfPkg).getOrThrow()
+        assertTrue(restoreScript.contains("ip link show dev 'celica0'"))
+        assertTrue(restoreScript.contains("tun_flags"))
+        assertFalse(restoreScript.contains("Transports:[^]]*VPN"))
+        assertTrue(restoreScript.contains("[Tt]ransports:[[:space:]]*([A-Za-z0-9_]+\\|)*VPN([^A-Za-z0-9_]|$)"))
+
+        // Verify shell syntax and that the NOT_VPN regex does not false-positive on Wi-Fi networks.
+        val shell = RootShell()
+        listOf(inspectScript, disconnectScript, restoreScript).forEach { script ->
+            val syntaxCheck = shell.executeUnprivileged(listOf("sh", "-n", "-c", script), timeoutSeconds = 5)
+            assertEquals("VPN script syntax error: ${syntaxCheck.stderr}", 0, syntaxCheck.exitCode)
+        }
+
+        val wifiLine = "NetworkAgentInfo{network{100} ni{WIFI CONNECTED} nc{[ Transports: WIFI Capabilities: INTERNET&NOT_VPN&VALIDATED ]}}"
+        val vpnLine = "NetworkAgentInfo{network{104} ni{VPN CONNECTED} lp{{InterfaceName: celica0}} nc{[ Transports: VPN Capabilities: INTERNET&VALIDATED OwnerUid: 10256 AdminUids: [10256] ]}}"
+        val regexTest = shell.executeUnprivileged(
+            listOf(
+                "sh",
+                "-c",
+                """
+                printf '%s\n' '$wifiLine' | grep -qE 'type: VPN.*CONNECTED|ni\{VPN CONNECTED|[Tt]ransports:[[:space:]]*([A-Za-z0-9_]+\|)*VPN([^A-Za-z0-9_]|$)|TRANSPORT_VPN' && exit 10
+                printf '%s\n' '$vpnLine' | grep -qE 'type: VPN.*CONNECTED|ni\{VPN CONNECTED|[Tt]ransports:[[:space:]]*([A-Za-z0-9_]+\|)*VPN([^A-Za-z0-9_]|$)|TRANSPORT_VPN' || exit 20
+                UID_OUT="${'$'}(printf '%s\n' '$vpnLine' | grep -oE '([Oo]wner[Uu]id|mOwnerUid|[Aa]dmin(istrator)?[Uu]ids)[=: \[]+[0-9]+' | grep -oE '[0-9]+' | sort -u)"
+                [ "${'$'}UID_OUT" = "10256" ] || exit 30
+                exit 0
+                """.trimIndent(),
+            ),
+            timeoutSeconds = 5,
+        )
+        assertEquals("Regex/UID extraction test failed (exit=${regexTest.exitCode}, err=${regexTest.stderr})", 0, regexTest.exitCode)
     }
 }
 
