@@ -1721,6 +1721,128 @@ class GatewayCoreTest {
         )
         assertEquals("Regex/UID extraction test failed (exit=${regexTest.exitCode}, err=${regexTest.stderr})", 0, regexTest.exitCode)
     }
+
+    @Test
+    fun vpnControllerResolvesRootModeTunOwnerAndGuardsSystemPids() = runBlocking {
+        val selfPkg = "com.aistudio.gatewayswitch.rkpwzm"
+        val singBoxPkg = "io.nekohasekai.sfa"
+        val proxyComp = "$singBoxPkg/.bg.ProxyService"
+
+        // Cmdline extraction cases.
+        assertEquals(
+            singBoxPkg,
+            VpnController.extractPackageFromCmdline("/data/user/0/$singBoxPkg/files/sing-box run -c cfg.json", selfPkg),
+        )
+        assertEquals(
+            singBoxPkg,
+            VpnController.extractPackageFromCmdline("/data/app/~~abc123==/$singBoxPkg-xyz==/lib/arm64/libbox.so", selfPkg),
+        )
+        assertEquals(
+            singBoxPkg,
+            VpnController.extractPackageFromCmdline("$singBoxPkg:bg", selfPkg),
+        )
+        assertEquals(
+            "",
+            VpnController.extractPackageFromCmdline("/data/user/0/$selfPkg/files/helper", selfPkg),
+        )
+
+        // Root-mode sing-box spawned via su (no VPN NetworkAgentInfo in dumpsys connectivity).
+        val rootModeOutput = """
+            VPN_IFACE=celica0
+            TUN_OWNER_PID=celica0:12345
+            TUN_OWNER_UID=celica0:12345:0
+            TUN_OWNER_CMD=celica0:12345:/data/adb/box/bin/sing-box run -c /data/user/0/$singBoxPkg/files/config.json
+            APP_SVC=* ServiceRecord{deadbeef u0 $proxyComp}
+            VPN_DEBUG=conn=0,tun_fd=1
+        """.trimIndent()
+        val rootActive = VpnController.parseInspectOutput(rootModeOutput, selfPackageName = selfPkg)
+        assertTrue(rootActive.isActive)
+        assertEquals("celica0", rootActive.interfaceName)
+        assertEquals(singBoxPkg, rootActive.packageName)
+        assertEquals(proxyComp, rootActive.serviceComponent)
+        assertEquals(12345, rootActive.ownerPid)
+        assertEquals(0, rootActive.ownerUid)
+
+        val rootDisconnect = VpnController.buildDisconnectScript(rootActive, selfPkg).getOrThrow()
+        assertTrue(rootDisconnect.contains("pid=12345"))
+        assertTrue(rootDisconnect.contains("am stopservice -n '$proxyComp'"))
+        assertTrue(rootDisconnect.contains("am force-stop '$singBoxPkg'"))
+        assertTrue(rootDisconnect.contains("stop_owner_pid '12345'"))
+
+        // Restore script for ProxyService omits -a android.net.VpnService.
+        val rootRestore = VpnController.buildRestoreScript(
+            SavedVpnState.fromActive(rootActive, ssid = "HomeWiFi", nowMillis = 1000L),
+            selfPkg,
+        ).getOrThrow()
+        assertTrue(rootRestore.contains("am start-foreground-service -n '$proxyComp'"))
+        assertFalse(rootRestore.contains("-a android.net.VpnService -n '$proxyComp'"))
+
+        // Parent UID resolution keeps child TUN holder PID while resolving app package.
+        val parentResolved = VpnController.parseInspectOutput(
+            output = """
+                VPN_IFACE=celica0
+                TUN_OWNER_PID=celica0:22222
+                TUN_OWNER_UID=celica0:22222:0
+                TUN_OWNER_CMD=celica0:22222:/data/adb/modules/box/sing-box run
+                TUN_OWNER_PKG=celica0:9999:10256:$singBoxPkg
+            """.trimIndent(),
+            selfPackageName = selfPkg,
+        )
+        assertEquals(singBoxPkg, parentResolved.packageName)
+        assertEquals(22222, parentResolved.ownerPid)
+
+        // Standalone root daemon without Android package terminates by PID safely.
+        val daemonOnly = VpnController.parseInspectOutput(
+            output = """
+                VPN_IFACE=celica0
+                TUN_OWNER_PID=celica0:33333
+                TUN_OWNER_UID=celica0:33333:0
+                TUN_OWNER_CMD=celica0:33333:/data/adb/box/bin/sing-box run -C /data/adb/box/sing-box
+            """.trimIndent(),
+            selfPackageName = selfPkg,
+        )
+        assertEquals("", daemonOnly.packageName)
+        assertEquals(33333, daemonOnly.ownerPid)
+        val daemonDisconnect = VpnController.buildDisconnectScript(daemonOnly, selfPkg).getOrThrow()
+        assertTrue(daemonDisconnect.contains("stop_owner_pid '33333'"))
+        assertFalse(daemonDisconnect.contains("未解析到 VPN 应用包名"))
+
+        // Protected system processes must never be targeted for kill.
+        val protectedProc = VpnController.parseInspectOutput(
+            output = """
+                VPN_IFACE=celica0
+                TUN_OWNER_PID=celica0:555
+                TUN_OWNER_CMD=celica0:555:system_server
+            """.trimIndent(),
+            selfPackageName = selfPkg,
+        )
+        assertEquals(0, protectedProc.ownerPid)
+        assertTrue(
+            VpnController.buildDisconnectScript(
+                ActiveVpnInfo(isActive = true, interfaceName = "celica0", ownerPid = 1),
+                selfPkg,
+            ).isFailure,
+        )
+
+        // Empty-owner diagnostic clue is emitted when neither package nor PID is found.
+        val unresolved = VpnController.parseInspectOutput(
+            output = """
+                VPN_IFACE=celica0
+                VPN_DEBUG=conn=0,tun_fd=0
+            """.trimIndent(),
+            selfPackageName = selfPkg,
+        )
+        val unresolvedDisconnect = VpnController.buildDisconnectScript(unresolved, selfPkg).getOrThrow()
+        assertTrue(unresolvedDisconnect.contains("[INFO] 诊断线索: conn=0,tun_fd=0,mgr=0,vsvc=0,asvc=0"))
+
+        val shell = RootShell()
+        val inspectScript = VpnController.buildInspectScript()
+        assertTrue(inspectScript.contains("/fdinfo/"))
+        listOf(inspectScript, rootDisconnect, daemonDisconnect, unresolvedDisconnect, rootRestore).forEach { script ->
+            val syntaxCheck = shell.executeUnprivileged(listOf("sh", "-n", "-c", script), timeoutSeconds = 5)
+            assertEquals("VPN script syntax error: ${syntaxCheck.stderr}", 0, syntaxCheck.exitCode)
+        }
+    }
 }
 
 

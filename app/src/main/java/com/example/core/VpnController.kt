@@ -9,6 +9,10 @@ data class ActiveVpnInfo(
     val interfaceName: String = "",
     val packageName: String = "",
     val serviceComponent: String = "",
+    val ownerPid: Int = 0,
+    val ownerUid: Int = -1,
+    val ownerCmdHint: String = "",
+    val debugSummary: String = "",
     val isAlwaysOn: Boolean = false,
     val isLockdown: Boolean = false,
     val isLegacy: Boolean = false,
@@ -66,6 +70,33 @@ object VpnController {
     private val MGR_PACKAGE_REGEX = Regex("""(?:mPackage|packageName|Package)\s*[:=]\s*([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)""")
     private val MGR_IFACE_REGEX = Regex("""(?:mInterface|mInterfaceName|InterfaceName)\s*[:=]\s*([A-Za-z0-9._-]{1,15})""")
     private val SVC_COMPONENT_REGEX = Regex("""\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+/[A-Za-z0-9_.$]+)\b""")
+    private val CMD_DATA_PKG_REGEX = Regex("""/(?:data/user/\d+|data/data|Android/data)/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)/""")
+    private val CMD_APP_PKG_REGEX = Regex("""/data/app/(?:~~[^/\s]+/)?([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)-""")
+    private val CMD_PROC_PKG_REGEX = Regex("""^([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)(?::[A-Za-z0-9_]+)?(?:\s|$)""")
+    private val PROTECTED_SYSTEM_PROCS = setOf(
+        "init", "/init", "/system/bin/init",
+        "system_server", "zygote", "zygote64", "usap32", "usap64",
+        "surfaceflinger", "adbd", "netd", "vold", "lmkd",
+        "servicemanager", "hwservicemanager", "vndservicemanager",
+    )
+
+    internal fun extractPackageFromCmdline(cmd: String, selfPackageName: String = ""): String {
+        val trimmed = cmd.trim()
+        if (trimmed.isEmpty()) return ""
+        val candidates = listOfNotNull(
+            CMD_DATA_PKG_REGEX.find(trimmed)?.groupValues?.getOrNull(1),
+            CMD_APP_PKG_REGEX.find(trimmed)?.groupValues?.getOrNull(1),
+            CMD_PROC_PKG_REGEX.find(trimmed)?.groupValues?.getOrNull(1),
+        )
+        return candidates.firstOrNull { isValidPackageName(it) && it != selfPackageName }.orEmpty()
+    }
+
+    internal fun isProtectedSystemCommand(cmd: String): Boolean {
+        val firstToken = cmd.trim().substringBefore(' ').trim()
+        if (firstToken.isEmpty()) return false
+        val baseName = firstToken.substringAfterLast('/')
+        return firstToken in PROTECTED_SYSTEM_PROCS || baseName in PROTECTED_SYSTEM_PROCS
+    }
 
     fun isValidPackageName(value: String): Boolean = PACKAGE_REGEX.matches(value.trim())
 
@@ -103,6 +134,7 @@ object VpnController {
         "echo \"ALWAYS_ON_APP=\$AON\"",
         "echo \"ALWAYS_ON_LOCKDOWN=\$LD\"",
         "# Detect UP TUN/TAP/WireGuard/PPP interfaces including custom-renamed ones (via /sys/class/net/*/tun_flags)",
+        "FOUND_IFACES=\"\"",
         "for IF in \$(ip -o link show 2>/dev/null | awk -F': ' '{print \$2}' | cut -d'@' -f1); do",
         "  case \"\$IF\" in",
         "    lo|dummy*|wlan*|eth*|rmnet*|ccmni*|p2p*|rndis*|usb*) continue ;;",
@@ -118,18 +150,79 @@ object VpnController {
         "  if [ \"\$IS_TUN\" -eq 1 ]; then",
         "    FLAG=\"\$(ip link show dev \"\$IF\" 2>/dev/null | head -n1 || true)\"",
         "    case \"\$FLAG\" in",
-        "      *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) echo \"VPN_IFACE=\$IF\" ;;",
+        "      *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*)",
+        "        echo \"VPN_IFACE=\$IF\"",
+        "        FOUND_IFACES=\"\$FOUND_IFACES \$IF\"",
+        "        ;;",
         "    esac",
         "  fi",
         "done",
+        "# Exact Linux kernel /proc/<pid>/fdinfo owner lookup for detected TUN interfaces (handles root-mode sing-box/mihomo/etc.)",
+        "FOUND_TUN_FDS=\"\"",
+        "if [ -n \"\$FOUND_IFACES\" ]; then",
+        "  FOUND_TUN_FDS=\"\$(ls -l /proc/[0-9]*/fd 2>/dev/null | awk '",
+        "    /^\\/proc\\/[0-9]+\\/fd:/ {",
+        "      pid = \$0; sub(/^\\/proc\\//, \"\", pid); sub(/\\/fd:.*\$/, \"\", pid); next",
+        "    }",
+        "    \$NF ~ /(^|\\/)tun\$/ || \$0 ~ /-> \\/dev\\/(net\\/)?tun( \\(deleted\\))?\$/ || \$0 ~ /\\[tun\\]/ {",
+        "      fd = \$(NF-2)",
+        "      if (fd ~ /^[0-9]+\$/ && pid ~ /^[0-9]+\$/) print pid \":\" fd",
+        "    }",
+        "  ' | head -n 64 || true)\"",
+        "  resolve_uid_pkg() {",
+        "    _U=\"\$1\"",
+        "    _P=\"\$(cmd package list packages --uid \"\$_U\" 2>/dev/null | sed 's/^package://; s/ .*//' | head -n 1 || true)\"",
+        "    [ -z \"\$_P\" ] && _P=\"\$(pm list packages -U 2>/dev/null | awk -v u=\"uid:\$_U\" '\$2==u { sub(/^package:/,\"\",\$1); print \$1; exit }' || true)\"",
+        "    printf '%s' \"\$_P\"",
+        "  }",
+        "  for IF in \$FOUND_IFACES; do",
+        "    for PAIR in \$FOUND_TUN_FDS; do",
+        "      PID=\"\${PAIR%%:*}\"",
+        "      FDN=\"\${PAIR#*:}\"",
+        "      [ -r \"/proc/\$PID/fdinfo/\$FDN\" ] || continue",
+        "      if grep -qE \"^iff:[[:space:]]*\${IF}[[:space:]]*\$\" \"/proc/\$PID/fdinfo/\$FDN\" 2>/dev/null; then",
+        "        echo \"TUN_OWNER_PID=\$IF:\$PID\"",
+        "        UID_VAL=\"\$(awk '/^Uid:/ {print \$2; exit}' \"/proc/\$PID/status\" 2>/dev/null || true)\"",
+        "        [ -n \"\$UID_VAL\" ] && echo \"TUN_OWNER_UID=\$IF:\$PID:\$UID_VAL\"",
+        "        CMD_VAL=\"\$(tr '\\0' ' ' < \"/proc/\$PID/cmdline\" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ \$//' | cut -c1-180 || true)\"",
+        "        [ -n \"\$CMD_VAL\" ] && echo \"TUN_OWNER_CMD=\$IF:\$PID:\$CMD_VAL\"",
+        "        if [ -n \"\$UID_VAL\" ] && [ \"\$UID_VAL\" -ge 10000 ] 2>/dev/null; then",
+        "          OPKG=\"\$(resolve_uid_pkg \"\$UID_VAL\")\"",
+        "          [ -n \"\$OPKG\" ] && echo \"TUN_OWNER_PKG=\$IF:\$PID:\$UID_VAL:\$OPKG\"",
+        "        fi",
+        "        CUR=\"\$PID\"",
+        "        HOPS=0",
+        "        while [ \"\$HOPS\" -lt 4 ]; do",
+        "          PP=\"\$(awk '/^PPid:/ {print \$2; exit}' \"/proc/\$CUR/status\" 2>/dev/null || true)\"",
+        "          [ -z \"\$PP\" ] || [ \"\$PP\" -le 1 ] 2>/dev/null && break",
+        "          PU=\"\$(awk '/^Uid:/ {print \$2; exit}' \"/proc/\$PP/status\" 2>/dev/null || true)\"",
+        "          PC=\"\$(tr '\\0' ' ' < \"/proc/\$PP/cmdline\" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ \$//' | cut -c1-160 || true)\"",
+        "          [ -n \"\$PC\" ] && echo \"TUN_OWNER_CMD=\$IF:\$PP:\$PC\"",
+        "          if [ -n \"\$PU\" ] && [ \"\$PU\" -ge 10000 ] 2>/dev/null; then",
+        "            PPKG=\"\$(resolve_uid_pkg \"\$PU\")\"",
+        "            [ -n \"\$PPKG\" ] && echo \"TUN_OWNER_PKG=\$IF:\$PP:\$PU:\$PPKG\"",
+        "            break",
+        "          fi",
+        "          CUR=\"\$PP\"",
+        "          HOPS=\$((HOPS + 1))",
+        "        done",
+        "      fi",
+        "    done",
+        "  done",
+        "fi",
         "# Collect complete active VPN NetworkAgentInfo blocks (compatible with Android 7-16 formats)",
         "CONN_DUMP=\"\$(dumpsys connectivity 2>/dev/null || true)\"",
-        "VPN_BLOCKS=\"\$(printf '%s\\n' \"\$CONN_DUMP\" | awk '",
+        "IFACE_RE=\"\$(printf '%s' \"\$FOUND_IFACES\" | awk '{for(i=1;i<=NF;i++) if(\$i!=\"\") s=(s==\"\"?\$i:s\"|\"\$i)} END{print s}')\"",
+        "VPN_BLOCKS=\"\$(printf '%s\\n' \"\$CONN_DUMP\" | awk -v ifre=\"\$IFACE_RE\" '",
         "  function flush_block() {",
         "    if (block != \"\") {",
         "      b = tolower(block)",
-        "      if (b !~ /state: disconnected|ni\\{vpn disconnected/ && (b ~ /type: vpn.*connected/ || b ~ /ni\\{vpn connected/ || b ~ /transports:[[:space:]]*([a-z0-9_]+\\|)*vpn([^a-z0-9_]|$)/ || b ~ /transport_vpn/)) {",
-        "        print block",
+        "      if (b !~ /state: disconnected|ni\\{vpn disconnected/) {",
+        "        if (b ~ /type: vpn.*connected/ || b ~ /ni\\{vpn connected/ || b ~ /transports:[[:space:]]*([a-z0-9_]+\\|)*vpn([^a-z0-9_]|$)/ || b ~ /transport_vpn/) {",
+        "          print block",
+        "        } else if (ifre != \"\" && b ~ (\"interfacename:[[:space:]]*(\" tolower(ifre) \")([^a-z0-9_.-]|\$)\")) {",
+        "          print block",
+        "        }",
         "      }",
         "    }",
         "    block = \"\"",
@@ -154,23 +247,29 @@ object VpnController {
         "    echo \"VPN_MGR=\$L\"",
         "  done",
         "fi",
-        "# Inspect running VPN services (BIND_VPN_SERVICE / android.net.VpnService / *VpnService|*VPNService)",
+        "# Inspect running VPN services and foreground/started proxy services",
         "SVC_DUMP=\"\$(dumpsys activity services 2>/dev/null || true)\"",
         "printf '%s\\n' \"\$SVC_DUMP\" | awk '",
         "  function flush_svc() {",
-        "    if (rec != \"\" && (action == \"1\" || perm == \"1\" || name_vpn == \"1\") && running == \"1\") {",
-        "      print \"VPN_SVC=\" rec",
+        "    if (rec != \"\" && running == \"1\") {",
+        "      if (action == \"1\" || perm == \"1\" || name_vpn == \"1\") print \"VPN_SVC=\" rec",
+        "      else if (name_proxy == \"1\") print \"APP_SVC=\" rec",
         "    }",
-        "    rec=\"\"; action=\"\"; perm=\"\"; name_vpn=\"\"; running=\"\"",
+        "    rec=\"\"; action=\"\"; perm=\"\"; name_vpn=\"\"; name_proxy=\"\"; running=\"\"",
         "  }",
-        "  /\\* ServiceRecord\\{/ { flush_svc(); rec=\$0; if (tolower(\$0) ~ /vpnservice/) name_vpn=\"1\"; next }",
+        "  /\\* ServiceRecord\\{/ {",
+        "    flush_svc(); rec=\$0; tl=tolower(\$0)",
+        "    if (tl ~ /vpnservice/) name_vpn=\"1\"",
+        "    if (tl ~ /(proxyservice|boxservice|coreservice|tunservice|clashservice|mihomoservice|singboxservice|v2rayservice|xrayservice)/) name_proxy=\"1\"",
+        "    next",
+        "  }",
         "  rec != \"\" && /intent=.*android\\.net\\.VpnService/ { action=\"1\" }",
         "  rec != \"\" && /permission=android\\.permission\\.BIND_VPN_SERVICE/ { perm=\"1\" }",
         "  rec != \"\" && /(app=ProcessRecord|isForeground=true|startRequested=true)/ { running=\"1\" }",
         "  rec != \"\" && /^[[:space:]]*\$/ { flush_svc() }",
         "  END { flush_svc() }",
-        "' | head -n 8",
-        "# Resolve VPN owner UID from matched NetworkAgentInfo blocks (handles OwnerUid / ownerUid / mOwnerUid / AdministratorUids)",
+        "' | head -n 16",
+        "# Resolve VPN owner UID from matched NetworkAgentInfo blocks (handles OwnerUid / ownerUid / mOwnerUid / AdminUids / AdministratorUids)",
         "UIDS=\"\$(printf '%s\\n' \"\$VPN_BLOCKS\" | grep -oE '([Oo]wner[Uu]id|mOwnerUid|[Aa]dmin(istrator)?[Uu]ids)[=: \\[]+[0-9]+' | grep -oE '[0-9]+' | sort -u | head -n 4 || true)\"",
         "for UID in \$UIDS; do",
         "  if [ -n \"\$UID\" ] && [ \"\$UID\" != \"0\" ] && [ \"\$UID\" != \"1000\" ]; then",
@@ -179,6 +278,9 @@ object VpnController {
         "    [ -n \"\$PKG\" ] && echo \"VPN_UID_PKG=\$UID:\$PKG\"",
         "  fi",
         "done",
+        "TUN_FD_CNT=\"\$(printf '%s\\n' \"\$FOUND_TUN_FDS\" | grep -c ':' || true)\"",
+        "CONN_CNT=\"\$(printf '%s\\n' \"\$VPN_BLOCKS\" | grep -c '.' || true)\"",
+        "echo \"VPN_DEBUG=conn=\$CONN_CNT,tun_fd=\$TUN_FD_CNT\"",
     ).joinToString("\n")
 
     fun parseInspectOutput(
@@ -193,7 +295,14 @@ object VpnController {
         val connLines = mutableListOf<String>()
         val mgrLines = mutableListOf<String>()
         val svcComponents = linkedSetOf<String>()
+        val appSvcComponents = linkedSetOf<String>()
         val uidPackages = linkedSetOf<String>()
+        val ownerPids = linkedSetOf<Int>()
+        val ownerUidByPid = mutableMapOf<Int, Int>()
+        val ownerCmdByPid = mutableMapOf<Int, String>()
+        val ownerPackages = linkedSetOf<String>()
+        val cmdPackages = linkedSetOf<String>()
+        val debugParts = mutableListOf<String>()
 
         output.lineSequence().forEach { raw ->
             val line = raw.trim()
@@ -206,6 +315,38 @@ object VpnController {
                 "ALWAYS_ON_APP" -> if (isValidPackageName(value)) alwaysOnApp = value
                 "ALWAYS_ON_LOCKDOWN" -> alwaysOnLockdown = value
                 "VPN_IFACE" -> if (isValidInterface(value)) interfaces.add(value)
+                "TUN_OWNER_PID" -> {
+                    val iface = value.substringBefore(':').trim()
+                    val pid = value.substringAfter(':', "").trim().toIntOrNull()
+                    if (isValidInterface(iface)) interfaces.add(iface)
+                    if (pid != null && pid > 1) ownerPids.add(pid)
+                }
+                "TUN_OWNER_UID" -> {
+                    val parts = value.split(':')
+                    val pid = parts.getOrNull(1)?.trim()?.toIntOrNull()
+                    val uid = parts.getOrNull(2)?.trim()?.toIntOrNull()
+                    if (pid != null && uid != null) ownerUidByPid[pid] = uid
+                }
+                "TUN_OWNER_CMD" -> {
+                    val first = value.indexOf(':')
+                    val second = if (first >= 0) value.indexOf(':', first + 1) else -1
+                    if (first > 0 && second > first) {
+                        val pid = value.substring(first + 1, second).trim().toIntOrNull()
+                        val cmd = value.substring(second + 1).trim()
+                        if (pid != null && cmd.isNotEmpty()) {
+                            ownerCmdByPid[pid] = cmd
+                            val extracted = extractPackageFromCmdline(cmd, selfPackageName)
+                            if (extracted.isNotEmpty()) cmdPackages.add(extracted)
+                        }
+                    }
+                }
+                "TUN_OWNER_PKG" -> {
+                    val parts = value.split(':')
+                    val pkg = parts.getOrNull(3)?.trim().orEmpty()
+                    if (isValidPackageName(pkg) && pkg != selfPackageName) {
+                        ownerPackages.add(pkg)
+                    }
+                }
                 "VPN_CONN" -> {
                     connLines.add(value)
                     CONN_IFACE_REGEX.find(value)?.groupValues?.getOrNull(1)?.let { iface ->
@@ -227,12 +368,22 @@ object VpnController {
                         }
                     }
                 }
+                "APP_SVC" -> {
+                    SVC_COMPONENT_REGEX.findAll(value).forEach { m ->
+                        val comp = m.groupValues[1]
+                        val pkg = comp.substringBefore('/')
+                        if (isValidComponent(comp) && pkg != selfPackageName) {
+                            appSvcComponents.add(comp)
+                        }
+                    }
+                }
                 "VPN_UID_PKG" -> {
                     val pkg = value.substringAfter(':', "").trim()
                     if (isValidPackageName(pkg) && pkg != selfPackageName) {
                         uidPackages.add(pkg)
                     }
                 }
+                "VPN_DEBUG" -> debugParts.add(value)
             }
         }
 
@@ -244,7 +395,8 @@ object VpnController {
         val hasTunnel = connectivityFallbackActive ||
             interfaces.isNotEmpty() ||
             connLines.isNotEmpty() ||
-            uidPackages.isNotEmpty()
+            uidPackages.isNotEmpty() ||
+            ownerPids.isNotEmpty()
 
         if (!hasTunnel) {
             return ActiveVpnInfo(isActive = false)
@@ -260,6 +412,8 @@ object VpnController {
         val svcPackages = svcComponents.map { it.substringBefore('/') }.distinct()
         val resolvedPackage = when {
             uidPackages.isNotEmpty() -> uidPackages.first()
+            ownerPackages.isNotEmpty() -> ownerPackages.first()
+            cmdPackages.isNotEmpty() -> cmdPackages.first()
             mgrPkg.isNotEmpty() -> mgrPkg
             alwaysOnApp.isNotEmpty() && svcPackages.contains(alwaysOnApp) -> alwaysOnApp
             svcPackages.isNotEmpty() -> svcPackages.first()
@@ -267,11 +421,33 @@ object VpnController {
             else -> ""
         }
 
-        val resolvedComponent = svcComponents.firstOrNull {
-            resolvedPackage.isNotEmpty() && it.startsWith("$resolvedPackage/")
-        } ?: if (resolvedPackage.isEmpty()) svcComponents.firstOrNull().orEmpty() else ""
+        val allSvcCandidates = svcComponents + appSvcComponents
+        val resolvedComponent = when {
+            resolvedPackage.isNotEmpty() -> {
+                svcComponents.firstOrNull { it.startsWith("$resolvedPackage/") }
+                    ?: appSvcComponents.firstOrNull { it.startsWith("$resolvedPackage/") }
+                    ?: ""
+            }
+            else -> svcComponents.firstOrNull().orEmpty()
+        }
 
-        val isLegacy = resolvedPackage.isEmpty() && hasLegacyMarker
+        val safeOwnerPid = ownerPids.firstOrNull { pid ->
+            val cmd = ownerCmdByPid[pid].orEmpty()
+            pid > 1 && !isProtectedSystemCommand(cmd)
+        } ?: 0
+        val ownerUid = if (safeOwnerPid > 0) ownerUidByPid[safeOwnerPid] ?: -1 else -1
+        val ownerCmdHint = if (safeOwnerPid > 0) ownerCmdByPid[safeOwnerPid].orEmpty().take(80) else ""
+
+        val debugSummary = buildString {
+            if (debugParts.isNotEmpty()) append(debugParts.joinToString(","))
+            if (isNotEmpty()) append(",")
+            append("mgr=${mgrLines.size},vsvc=${svcComponents.size},asvc=${allSvcCandidates.size - svcComponents.size}")
+            if (ownerCmdHint.isNotEmpty()) {
+                append(",cmd=${ownerCmdHint.replace('\n', ' ').take(60)}")
+            }
+        }
+
+        val isLegacy = resolvedPackage.isEmpty() && safeOwnerPid == 0 && hasLegacyMarker
         val isAlwaysOn = alwaysOnApp.isNotEmpty() && resolvedPackage.isNotEmpty() && alwaysOnApp == resolvedPackage
         val isLockdown = isAlwaysOn && (alwaysOnLockdown == "1" || alwaysOnLockdown.equals("true", ignoreCase = true))
 
@@ -280,6 +456,10 @@ object VpnController {
             interfaceName = interfaces.firstOrNull().orEmpty(),
             packageName = resolvedPackage,
             serviceComponent = resolvedComponent,
+            ownerPid = safeOwnerPid,
+            ownerUid = ownerUid,
+            ownerCmdHint = ownerCmdHint,
+            debugSummary = debugSummary,
             isAlwaysOn = isAlwaysOn,
             isLockdown = isLockdown,
             isLegacy = isLegacy,
@@ -293,6 +473,7 @@ object VpnController {
         val pkg = info.packageName.trim()
         val comp = info.serviceComponent.trim()
         val iface = info.interfaceName.trim()
+        val ownerPid = info.ownerPid
         if (pkg.isNotEmpty() && (!isValidPackageName(pkg) || pkg == selfPackageName)) {
             return Result.failure(IllegalArgumentException("Invalid or protected VPN package: $pkg"))
         }
@@ -305,14 +486,28 @@ object VpnController {
         if (iface.isNotEmpty() && !isValidInterface(iface)) {
             return Result.failure(IllegalArgumentException("Invalid VPN interface: $iface"))
         }
+        if (ownerPid < 0 || ownerPid == 1) {
+            return Result.failure(IllegalArgumentException("Invalid or protected VPN owner PID: $ownerPid"))
+        }
 
+        val safeDebug = info.debugSummary
+            .replace('\\', '/')
+            .replace('"', '\'')
+            .replace('$', '_')
+            .replace('`', '_')
+            .take(160)
         val lines = mutableListOf(
             "#!/system/bin/sh",
             "export PATH=\"/system/bin:/system/xbin:/vendor/bin:\$PATH\"",
             "if [ -x /system/bin/ip ]; then",
             "  ip() { /system/bin/ip \"\$@\"; }",
             "fi",
-            "echo \"[INFO] VPN 检测详情: iface=${iface.ifBlank { "unknown" }} pkg=${pkg.ifBlank { "unknown" }} comp=${comp.ifBlank { "none" }} alwaysOn=${if (info.isAlwaysOn) "1" else "0"} legacy=${if (info.isLegacy) "1" else "0"}\"",
+            "echo \"[INFO] VPN 检测详情: iface=${iface.ifBlank { "unknown" }} pkg=${pkg.ifBlank { "unknown" }} comp=${comp.ifBlank { "none" }} pid=${if (ownerPid > 1) ownerPid else 0} uid=${info.ownerUid} alwaysOn=${if (info.isAlwaysOn) "1" else "0"} legacy=${if (info.isLegacy) "1" else "0"}\"",
+        )
+        if (pkg.isEmpty() && ownerPid <= 1 && safeDebug.isNotEmpty()) {
+            lines += "echo \"[INFO] 诊断线索: $safeDebug\""
+        }
+        lines += listOf(
             "vpn_tunnel_up() {",
         )
         if (iface.isNotEmpty()) {
@@ -336,6 +531,30 @@ object VpnController {
         }
         lines += "}"
 
+        // Safe helper to terminate a verified root-owned TUN holder process if am force-stop cannot reach UID 0.
+        lines += "stop_owner_pid() {"
+        lines += "  _P=\"\$1\""
+        lines += "  [ \"\$_P\" -gt 1 ] 2>/dev/null || return 0"
+        lines += "  [ -r \"/proc/\$_P/cmdline\" ] || return 0"
+        lines += "  _CMD=\"\$(tr '\\0' ' ' < \"/proc/\$_P/cmdline\" 2>/dev/null || true)\""
+        lines += "  _FIRST=\"\${_CMD%% *}\""
+        lines += "  case \"\${_FIRST##*/}\" in"
+        lines += "    ''|init|system_server|zygote|zygote64|usap32|usap64|surfaceflinger|adbd|netd|vold|lmkd|servicemanager|hwservicemanager|vndservicemanager) return 0 ;;"
+        lines += "  esac"
+        if (selfPackageName.isNotBlank()) {
+            lines += "  case \"\$_CMD\" in *'$selfPackageName'*) return 0 ;; esac"
+        }
+        lines += "  kill -TERM \"\$_P\" 2>/dev/null || true"
+        lines += "  _W=0"
+        lines += "  while [ \"\$_W\" -lt 4 ] && kill -0 \"\$_P\" 2>/dev/null; do"
+        lines += "    sleep 0.5"
+        lines += "    _W=\$((_W + 1))"
+        lines += "  done"
+        lines += "  if kill -0 \"\$_P\" 2>/dev/null; then"
+        lines += "    kill -KILL \"\$_P\" 2>/dev/null || true"
+        lines += "  fi"
+        lines += "}"
+
         if (info.isAlwaysOn && pkg.isNotEmpty()) {
             lines += "settings delete secure always_on_vpn_app >/dev/null 2>&1 || settings put secure always_on_vpn_app '' >/dev/null 2>&1 || true"
             if (info.isLockdown) {
@@ -350,6 +569,16 @@ object VpnController {
             }
             lines += "am force-stop '$pkg' >/dev/null 2>&1 || true"
             lines += "echo \"[OK] 已停止 VPN 应用: $pkg\""
+            if (ownerPid > 1) {
+                lines += "sleep 0.4"
+                lines += "if kill -0 '$ownerPid' 2>/dev/null; then"
+                lines += "  stop_owner_pid '$ownerPid'"
+                lines += "  echo \"[OK] 已终止残留 TUN 进程: PID=$ownerPid\""
+                lines += "fi"
+            }
+        } else if (ownerPid > 1) {
+            lines += "stop_owner_pid '$ownerPid'"
+            lines += "echo \"[OK] 已终止持有 ${iface.ifBlank { "TUN" }} 的进程: PID=$ownerPid\""
         } else if (iface.isNotEmpty()) {
             lines += "ip link set dev '$iface' down 2>/dev/null || true"
             lines += "echo \"[WARN] 未解析到 VPN 应用包名，仅关闭了网卡 $iface（VPN 应用界面可能仍显示运行；断开 Wi-Fi 后可能需要手动重连）\""
@@ -443,7 +672,12 @@ object VpnController {
         }
 
         if (comp.isNotEmpty()) {
-            lines += "am start-foreground-service -a android.net.VpnService -n '$comp' >/dev/null 2>&1 || am startservice -a android.net.VpnService -n '$comp' >/dev/null 2>&1 || true"
+            val startCmd = if (comp.contains("vpn", ignoreCase = true)) {
+                "am start-foreground-service -a android.net.VpnService -n '$comp' >/dev/null 2>&1 || am startservice -a android.net.VpnService -n '$comp' >/dev/null 2>&1 || true"
+            } else {
+                "am start-foreground-service -n '$comp' >/dev/null 2>&1 || am startservice -n '$comp' >/dev/null 2>&1 || true"
+            }
+            lines += startCmd
             lines += "echo \"[INFO] 已尝试重启 VPN 服务: $comp\""
             lines += "_WAIT=0"
             lines += "while [ \"\$_WAIT\" -lt 6 ]; do"
