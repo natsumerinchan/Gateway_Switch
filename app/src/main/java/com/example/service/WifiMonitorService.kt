@@ -37,12 +37,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Persistent foreground service keeping Wi-Fi SSID matching and disconnect auto-DHCP restore
@@ -59,7 +61,8 @@ class WifiMonitorService : Service() {
 
     private var defaultCallback: ConnectivityManager.NetworkCallback? = null
     private var lanCallback: ConnectivityManager.NetworkCallback? = null
-    private var debounceJob: Job? = null
+    private val evalTrigger = Channel<Unit>(Channel.CONFLATED)
+    private var evalLoopJob: Job? = null
 
     @Volatile private var hasCachedState: Boolean = false
     @Volatile private var lastHasRoot: Boolean = true
@@ -81,8 +84,9 @@ class WifiMonitorService : Service() {
         startForegroundCompat(buildNotification(getString(R.string.service_notification_starting)))
         registerCallbacks()
         observeAutomationEvents()
+        startEvalLoop()
         _isRunning.value = true
-        scheduleEvaluate(initialDelayMs = 300L)
+        scheduleEvaluate()
     }
 
     private fun observeAutomationEvents() {
@@ -130,7 +134,7 @@ class WifiMonitorService : Service() {
                 if (hasCachedState) {
                     updateNotificationFromCache()
                 }
-                scheduleEvaluate(initialDelayMs = 150L)
+                scheduleEvaluate()
                 return START_STICKY
             }
             ACTION_START -> {
@@ -146,13 +150,14 @@ class WifiMonitorService : Service() {
             FormattedMonitorNotification(text, text)
         }
         startForegroundCompat(buildNotification(initial))
-        scheduleEvaluate(initialDelayMs = 300L)
+        scheduleEvaluate()
         return START_STICKY
     }
 
     override fun onDestroy() {
         _isRunning.value = false
-        debounceJob?.cancel()
+        evalLoopJob?.cancel()
+        evalTrigger.close()
         defaultCallback?.let { cb ->
             runCatching { connectivityManager.unregisterNetworkCallback(cb) }
         }
@@ -210,136 +215,163 @@ class WifiMonitorService : Service() {
         }
     }
 
-    private fun scheduleEvaluate(initialDelayMs: Long = 700L) {
-        debounceJob?.cancel()
-        debounceJob = serviceScope.launch {
-            delay(initialDelayMs)
-            var rootRetries = 0
-            var networkRetries = 0
-            var failRetries = 0
-            while (true) {
-                val hasRoot = rootShell.checkRootAccess()
-                if (!hasRoot) {
-                    lastHasRoot = false
-                    lastUpdatedAtMs = System.currentTimeMillis()
-                    hasCachedState = true
-                    updateNotificationFromCache()
-                    if (rootRetries < MAX_ROOT_RETRIES) {
-                        rootRetries++
-                        delay(4_000L)
-                        continue
-                    }
-                    return@launch
-                }
-                val list = inspector.inspectAllInterfaces(useRootEnrichment = true)
-                val wifiIface = list.firstOrNull { NetworkInspector.isLikelyWifiInterface(it.interfaceName) }?.interfaceName
-                val ssid = inspector.detectCurrentWifiSsid(useRoot = true, wifiInterfaceName = wifiIface)
-                val profiles = repository.profiles.first()
-                val activeSnap = selectPrimarySnapshot(list, wifiIface)
-                val appliedProfileName = profiles.firstOrNull { it.isLastApplied }?.name
+    private fun scheduleEvaluate() {
+        evalTrigger.trySend(Unit)
+    }
 
-                lastHasRoot = true
-                lastSsid = ssid
-                lastSnapshot = activeSnap
-                lastActiveProfileName = appliedProfileName
+    private fun drainPendingTriggers() {
+        while (evalTrigger.tryReceive().isSuccess) {
+            // Drain coalesced events emitted while an evaluation/apply was already running.
+        }
+    }
+
+    private suspend fun waitForRetryOrTrigger(delayMs: Long) {
+        withTimeoutOrNull(delayMs) {
+            evalTrigger.receive()
+        }
+        drainPendingTriggers()
+    }
+
+    private fun startEvalLoop() {
+        evalLoopJob?.cancel()
+        evalLoopJob = serviceScope.launch {
+            while (true) {
+                evalTrigger.receive()
+                delay(250L)
+                drainPendingTriggers()
+                runEvaluateWithRetries()
+            }
+        }
+    }
+
+    private suspend fun runEvaluateWithRetries() {
+        var rootRetries = 0
+        var networkRetries = 0
+        var failRetries = 0
+        while (true) {
+            val hasRoot = rootShell.checkRootAccess()
+            if (!hasRoot) {
+                lastHasRoot = false
                 lastUpdatedAtMs = System.currentTimeMillis()
                 hasCachedState = true
                 updateNotificationFromCache()
+                if (rootRetries < MAX_ROOT_RETRIES) {
+                    rootRetries++
+                    waitForRetryOrTrigger(4_000L)
+                    continue
+                }
+                return
+            }
+            val list = inspector.inspectAllInterfaces(useRootEnrichment = true)
+            val wifiIface = list.firstOrNull { NetworkInspector.isLikelyWifiInterface(it.interfaceName) }?.interfaceName
+            val ssid = inspector.detectCurrentWifiSsid(useRoot = true, wifiInterfaceName = wifiIface)
+            val profiles = repository.profiles.first()
+            val activeSnap = selectPrimarySnapshot(list, wifiIface)
+            val appliedProfileName = profiles.firstOrNull { it.isLastApplied }?.name
 
-                val preferredIface = list.firstOrNull { it.isDefaultActive }?.interfaceName
-                    ?: wifiIface
-                    ?: "wlan0"
-                val outcome = WifiAutomationCoordinator.evaluate(
-                    context = applicationContext,
-                    currentSsid = ssid,
-                    interfaces = list,
-                    preferredInterfaceName = preferredIface,
-                    profiles = profiles,
-                    rootShell = rootShell,
-                    repository = repository,
-                    preferences = preferences,
-                )
-                when (outcome) {
-                    WifiEvaluateOutcome.APPLIED -> {
-                        val matchedName = ssid?.let { current ->
-                            WifiAutomationCoordinator.selectBestMatchedProfile(
-                                profiles = profiles,
-                                currentSsid = current,
-                                interfaces = list,
-                                preferredInterfaceName = preferredIface,
-                            )?.name
-                        }
-                        delay(400L)
-                        val refreshed = inspector.inspectAllInterfaces(useRootEnrichment = true)
-                        val refreshedWifi = refreshed.firstOrNull {
-                            NetworkInspector.isLikelyWifiInterface(it.interfaceName)
-                        }?.interfaceName
-                        lastSnapshot = selectPrimarySnapshot(refreshed, refreshedWifi)
-                        lastActiveProfileName = matchedName ?: lastActiveProfileName
-                        lastUpdatedAtMs = System.currentTimeMillis()
-                        updateNotificationFromCache()
+            lastHasRoot = true
+            lastSsid = ssid
+            lastSnapshot = activeSnap
+            lastActiveProfileName = appliedProfileName
+            lastUpdatedAtMs = System.currentTimeMillis()
+            hasCachedState = true
+            updateNotificationFromCache()
+
+            val preferredIface = list.firstOrNull { it.isDefaultActive }?.interfaceName
+                ?: wifiIface
+                ?: "wlan0"
+            val outcome = WifiAutomationCoordinator.evaluate(
+                context = applicationContext,
+                currentSsid = ssid,
+                interfaces = list,
+                preferredInterfaceName = preferredIface,
+                profiles = profiles,
+                rootShell = rootShell,
+                repository = repository,
+                preferences = preferences,
+            )
+            when (outcome) {
+                WifiEvaluateOutcome.APPLIED -> {
+                    val matchedName = ssid?.let { current ->
+                        WifiAutomationCoordinator.selectBestMatchedProfile(
+                            profiles = profiles,
+                            currentSsid = current,
+                            interfaces = list,
+                            preferredInterfaceName = preferredIface,
+                        )?.name
                     }
-                    WifiEvaluateOutcome.ALREADY_ACTIVE -> {
-                        val matchedName = ssid?.let { current ->
-                            WifiAutomationCoordinator.selectBestMatchedProfile(
-                                profiles = profiles,
-                                currentSsid = current,
-                                interfaces = list,
-                                preferredInterfaceName = preferredIface,
-                            )?.name
-                        }
-                        lastActiveProfileName = matchedName ?: lastActiveProfileName
-                        lastUpdatedAtMs = System.currentTimeMillis()
-                        updateNotificationFromCache()
+                    delay(400L)
+                    val refreshed = inspector.inspectAllInterfaces(useRootEnrichment = true)
+                    val refreshedWifi = refreshed.firstOrNull {
+                        NetworkInspector.isLikelyWifiInterface(it.interfaceName)
+                    }?.interfaceName
+                    lastSnapshot = selectPrimarySnapshot(refreshed, refreshedWifi)
+                    lastActiveProfileName = matchedName ?: lastActiveProfileName
+                    lastUpdatedAtMs = System.currentTimeMillis()
+                    updateNotificationFromCache()
+                    drainPendingTriggers()
+                }
+                WifiEvaluateOutcome.ALREADY_ACTIVE -> {
+                    val matchedName = ssid?.let { current ->
+                        WifiAutomationCoordinator.selectBestMatchedProfile(
+                            profiles = profiles,
+                            currentSsid = current,
+                            interfaces = list,
+                            preferredInterfaceName = preferredIface,
+                        )?.name
                     }
-                    WifiEvaluateOutcome.RESTORED_DHCP -> {
-                        delay(600L)
-                        val refreshed = inspector.inspectAllInterfaces(useRootEnrichment = true)
-                        val refreshedWifi = refreshed.firstOrNull {
-                            NetworkInspector.isLikelyWifiInterface(it.interfaceName)
-                        }?.interfaceName
-                        lastSnapshot = selectPrimarySnapshot(refreshed, refreshedWifi)
-                        lastActiveProfileName = null
-                        lastUpdatedAtMs = System.currentTimeMillis()
-                        updateNotificationFromCache()
-                    }
-                    WifiEvaluateOutcome.PENDING_NETWORK -> {
-                        if (networkRetries < MAX_NETWORK_RETRIES) {
-                            networkRetries++
-                            delay(3_000L)
-                            continue
-                        }
-                    }
-                    WifiEvaluateOutcome.FAILED -> {
-                        if (failRetries < MAX_APPLY_RETRIES) {
-                            failRetries++
-                            delay(6_000L)
-                            continue
-                        }
-                    }
-                    WifiEvaluateOutcome.SKIPPED_COOLDOWN -> {
-                        if (networkRetries < MAX_COOLDOWN_RETRIES) {
-                            networkRetries++
-                            delay(3_000L)
-                            continue
-                        }
-                    }
-                    WifiEvaluateOutcome.PAUSED_RANDOM_MAC -> Unit
-                    WifiEvaluateOutcome.IDLE -> {
-                        // Right after reconnecting Wi-Fi, the interface can already have an IPv4 address
-                        // before `cmd wifi status` finishes exposing the new SSID. Retry briefly.
-                        val wifiUpWithIp = wifiIface != null && list.any {
-                            it.interfaceName == wifiIface && it.isUp && it.ipv4Address.isNotBlank()
-                        }
-                        if (ssid == null && wifiUpWithIp && networkRetries < MAX_NETWORK_RETRIES) {
-                            networkRetries++
-                            delay(2_500L)
-                            continue
-                        }
+                    lastActiveProfileName = matchedName ?: lastActiveProfileName
+                    lastUpdatedAtMs = System.currentTimeMillis()
+                    updateNotificationFromCache()
+                }
+                WifiEvaluateOutcome.RESTORED_DHCP -> {
+                    delay(600L)
+                    val refreshed = inspector.inspectAllInterfaces(useRootEnrichment = true)
+                    val refreshedWifi = refreshed.firstOrNull {
+                        NetworkInspector.isLikelyWifiInterface(it.interfaceName)
+                    }?.interfaceName
+                    lastSnapshot = selectPrimarySnapshot(refreshed, refreshedWifi)
+                    lastActiveProfileName = null
+                    lastUpdatedAtMs = System.currentTimeMillis()
+                    updateNotificationFromCache()
+                    drainPendingTriggers()
+                }
+                WifiEvaluateOutcome.PENDING_NETWORK -> {
+                    if (networkRetries < MAX_NETWORK_RETRIES) {
+                        networkRetries++
+                        waitForRetryOrTrigger(1_500L)
+                        continue
                     }
                 }
-                return@launch
+                WifiEvaluateOutcome.FAILED -> {
+                    if (failRetries < MAX_APPLY_RETRIES) {
+                        failRetries++
+                        waitForRetryOrTrigger(4_000L)
+                        continue
+                    }
+                }
+                WifiEvaluateOutcome.SKIPPED_COOLDOWN -> {
+                    if (networkRetries < MAX_COOLDOWN_RETRIES) {
+                        networkRetries++
+                        waitForRetryOrTrigger(1_200L)
+                        continue
+                    }
+                }
+                WifiEvaluateOutcome.PAUSED_RANDOM_MAC -> Unit
+                WifiEvaluateOutcome.IDLE -> {
+                    // Right after reconnecting Wi-Fi, the interface can already have an IPv4 address
+                    // before `cmd wifi status` finishes exposing the new SSID. Retry quickly.
+                    val wifiUpWithIp = wifiIface != null && list.any {
+                        it.interfaceName == wifiIface && it.isUp && it.ipv4Address.isNotBlank()
+                    }
+                    if (ssid == null && wifiUpWithIp && networkRetries < MAX_NETWORK_RETRIES) {
+                        networkRetries++
+                        waitForRetryOrTrigger(1_500L)
+                        continue
+                    }
+                }
             }
+            return
         }
     }
 

@@ -175,6 +175,7 @@ object VpnController {
         "    [ -z \"\$_P\" ] && _P=\"\$(pm list packages -U 2>/dev/null | awk -v u=\"uid:\$_U\" '\$2==u { sub(/^package:/,\"\",\$1); print \$1; exit }' || true)\"",
         "    printf '%s' \"\$_P\"",
         "  }",
+        "  CANDIDATE_PKGS=\"\"",
         "  for IF in \$FOUND_IFACES; do",
         "    for PAIR in \$FOUND_TUN_FDS; do",
         "      PID=\"\${PAIR%%:*}\"",
@@ -188,7 +189,10 @@ object VpnController {
         "        [ -n \"\$CMD_VAL\" ] && echo \"TUN_OWNER_CMD=\$IF:\$PID:\$CMD_VAL\"",
         "        if [ -n \"\$UID_VAL\" ] && [ \"\$UID_VAL\" -ge 10000 ] 2>/dev/null; then",
         "          OPKG=\"\$(resolve_uid_pkg \"\$UID_VAL\")\"",
-        "          [ -n \"\$OPKG\" ] && echo \"TUN_OWNER_PKG=\$IF:\$PID:\$UID_VAL:\$OPKG\"",
+        "          if [ -n \"\$OPKG\" ]; then",
+        "            echo \"TUN_OWNER_PKG=\$IF:\$PID:\$UID_VAL:\$OPKG\"",
+        "            CANDIDATE_PKGS=\"\$CANDIDATE_PKGS \$OPKG\"",
+        "          fi",
         "        fi",
         "        CUR=\"\$PID\"",
         "        HOPS=0",
@@ -200,7 +204,10 @@ object VpnController {
         "          [ -n \"\$PC\" ] && echo \"TUN_OWNER_CMD=\$IF:\$PP:\$PC\"",
         "          if [ -n \"\$PU\" ] && [ \"\$PU\" -ge 10000 ] 2>/dev/null; then",
         "            PPKG=\"\$(resolve_uid_pkg \"\$PU\")\"",
-        "            [ -n \"\$PPKG\" ] && echo \"TUN_OWNER_PKG=\$IF:\$PP:\$PU:\$PPKG\"",
+        "            if [ -n \"\$PPKG\" ]; then",
+        "              echo \"TUN_OWNER_PKG=\$IF:\$PP:\$PU:\$PPKG\"",
+        "              CANDIDATE_PKGS=\"\$CANDIDATE_PKGS \$PPKG\"",
+        "            fi",
         "            break",
         "          fi",
         "          CUR=\"\$PP\"",
@@ -275,9 +282,28 @@ object VpnController {
         "  if [ -n \"\$UID\" ] && [ \"\$UID\" != \"0\" ] && [ \"\$UID\" != \"1000\" ]; then",
         "    PKG=\"\$(cmd package list packages --uid \"\$UID\" 2>/dev/null | sed 's/^package://; s/ .*//' | head -n 1 || true)\"",
         "    [ -z \"\$PKG\" ] && PKG=\"\$(pm list packages -U 2>/dev/null | awk -v u=\"uid:\$UID\" '\$2==u { sub(/^package:/,\"\",\$1); print \$1; exit }' || true)\"",
-        "    [ -n \"\$PKG\" ] && echo \"VPN_UID_PKG=\$UID:\$PKG\"",
+        "    if [ -n \"\$PKG\" ]; then",
+        "      echo \"VPN_UID_PKG=\$UID:\$PKG\"",
+        "      CANDIDATE_PKGS=\"\$CANDIDATE_PKGS \$PKG\"",
+        "    fi",
         "  fi",
         "done",
+        "# Query running services directly for resolved candidate packages (catches custom service class names)",
+        "if [ -n \"\$CANDIDATE_PKGS\" ]; then",
+        "  for CP in \$(printf '%s' \"\$CANDIDATE_PKGS\" | tr ' ' '\\n' | sort -u | head -n 4); do",
+        "    [ -n \"\$CP\" ] || continue",
+        "    dumpsys activity services \"\$CP\" 2>/dev/null | awk '",
+        "      function flush_ps() {",
+        "        if (rec != \"\" && running == \"1\") print \"PKG_SVC=\" rec",
+        "        rec=\"\"; running=\"\"",
+        "      }",
+        "      /\\* ServiceRecord\\{/ { flush_ps(); rec=\$0; next }",
+        "      rec != \"\" && /(app=ProcessRecord|isForeground=true|startRequested=true)/ { running=\"1\" }",
+        "      rec != \"\" && /^[[:space:]]*\$/ { flush_ps() }",
+        "      END { flush_ps() }",
+        "    ' | head -n 8 || true",
+        "  done",
+        "fi",
         "TUN_FD_CNT=\"\$(printf '%s\\n' \"\$FOUND_TUN_FDS\" | grep -c ':' || true)\"",
         "CONN_CNT=\"\$(printf '%s\\n' \"\$VPN_BLOCKS\" | grep -c '.' || true)\"",
         "echo \"VPN_DEBUG=conn=\$CONN_CNT,tun_fd=\$TUN_FD_CNT\"",
@@ -296,6 +322,7 @@ object VpnController {
         val mgrLines = mutableListOf<String>()
         val svcComponents = linkedSetOf<String>()
         val appSvcComponents = linkedSetOf<String>()
+        val pkgSvcComponents = linkedSetOf<String>()
         val uidPackages = linkedSetOf<String>()
         val ownerPids = linkedSetOf<Int>()
         val ownerUidByPid = mutableMapOf<Int, Int>()
@@ -377,6 +404,15 @@ object VpnController {
                         }
                     }
                 }
+                "PKG_SVC" -> {
+                    SVC_COMPONENT_REGEX.findAll(value).forEach { m ->
+                        val comp = m.groupValues[1]
+                        val pkg = comp.substringBefore('/')
+                        if (isValidComponent(comp) && pkg != selfPackageName) {
+                            pkgSvcComponents.add(comp)
+                        }
+                    }
+                }
                 "VPN_UID_PKG" -> {
                     val pkg = value.substringAfter(':', "").trim()
                     if (isValidPackageName(pkg) && pkg != selfPackageName) {
@@ -421,11 +457,32 @@ object VpnController {
             else -> ""
         }
 
-        val allSvcCandidates = svcComponents + appSvcComponents
+        val excludedSvcKeywords = listOf(
+            "tileservice", "jobservice", "workmanager", "firebase", "measurement",
+            "profileinstaller", "diagnostics", "room.", "appcompat", "systemjobservice",
+        )
+        val preferredPkgSvc = pkgSvcComponents
+            .filter { it.startsWith("$resolvedPackage/") }
+            .filterNot { comp ->
+                val lower = comp.lowercase()
+                excludedSvcKeywords.any { lower.contains(it) }
+            }
+            .sortedByDescending { comp ->
+                val lower = comp.lowercase()
+                when {
+                    lower.contains("vpnservice") -> 4
+                    lower.contains("proxyservice") || lower.contains("boxservice") || lower.contains("tunservice") -> 3
+                    lower.contains("vpn") || lower.contains("proxy") || lower.contains("core") || lower.contains("box") || lower.contains("bg.") -> 2
+                    else -> 1
+                }
+            }
+
+        val allSvcCandidates = svcComponents + appSvcComponents + pkgSvcComponents
         val resolvedComponent = when {
             resolvedPackage.isNotEmpty() -> {
                 svcComponents.firstOrNull { it.startsWith("$resolvedPackage/") }
                     ?: appSvcComponents.firstOrNull { it.startsWith("$resolvedPackage/") }
+                    ?: preferredPkgSvc.firstOrNull()
                     ?: ""
             }
             else -> svcComponents.firstOrNull().orEmpty()
@@ -626,30 +683,56 @@ object VpnController {
             "if [ -x /system/bin/ip ]; then",
             "  ip() { /system/bin/ip \"\$@\"; }",
             "fi",
+            "_VPN_UP_REASON=\"\"",
             "vpn_is_up() {",
+            "  _VPN_UP_REASON=\"\"",
         )
         if (iface.isNotEmpty()) {
             lines += "  _F=\"\$(ip link show dev '$iface' 2>/dev/null | head -n1 || true)\""
-            lines += "  case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac"
+            lines += "  case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) _VPN_UP_REASON=\"iface:$iface\"; return 0 ;; esac"
         }
         lines += listOf(
             "  for _IF in \$(ip -o link show 2>/dev/null | awk -F': ' '{print \$2}' | cut -d'@' -f1); do",
+            "    case \"\$_IF\" in",
+            "      lo|dummy*|wlan*|eth*|rmnet*|ccmni*|p2p*|rndis*|usb*|sit*|ip6tnl*|gre*) continue ;;",
+            "    esac",
             "    if [ -e \"/sys/class/net/\$_IF/tun_flags\" ]; then",
             "      _F=\"\$(ip link show dev \"\$_IF\" 2>/dev/null | head -n1 || true)\"",
-            "      case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac",
+            "      case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) _VPN_UP_REASON=\"tun:\$_IF\"; return 0 ;; esac",
             "    else",
             "      case \"\$_IF\" in tun[0-9]*|wg[0-9]*|ppp[0-9]*|tap[0-9]*)",
             "        _F=\"\$(ip link show dev \"\$_IF\" 2>/dev/null | head -n1 || true)\"",
-            "        case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) return 0 ;; esac",
+            "        case \"\$_F\" in *\"<UP,\"*|*\",UP,\"*|*\",UP>\"*) _VPN_UP_REASON=\"tun:\$_IF\"; return 0 ;; esac",
             "        ;;",
             "      esac",
             "    fi",
             "  done",
-            "  dumpsys connectivity 2>/dev/null | grep -qE 'type: VPN.*CONNECTED|ni\\{VPN CONNECTED|[Tt]ransports:[[:space:]]*([A-Za-z0-9_]+\\|)*VPN([^A-Za-z0-9_]|$)|TRANSPORT_VPN' && return 0",
+            "  # Check ONLY active NetworkAgentInfo blocks (never NetworkRequest/NetworkOffer/LocalLog which always mention Transports: VPN)",
+            "  _ACTIVE_VPN_NAI=\"\$(dumpsys connectivity 2>/dev/null | awk '",
+            "    function flush_b() {",
+            "      if (b != \"\") {",
+            "        l = tolower(b)",
+            "        if (l !~ /state: disconnected|ni\\{vpn disconnected/ && (l ~ /type: vpn.*connected/ || l ~ /ni\\{vpn connected/ || l ~ /transports:[[:space:]]*([a-z0-9_]+\\|)*vpn([^a-z0-9_]|$)/ || l ~ /transport_vpn/)) {",
+            "          print \"1\"; exit",
+            "        }",
+            "      }",
+            "      b = \"\"",
+            "    }",
+            "    /^[[:space:]]*NetworkAgentInfo\\{/ { flush_b(); b = \$0; next }",
+            "    b != \"\" {",
+            "      if (\$0 ~ /^[[:space:]]*\$/) flush_b()",
+            "      else if (length(b) < 6144) b = b \" \" \$0",
+            "    }",
+            "    END { flush_b() }",
+            "  ' || true)\"",
+            "  if [ \"\$_ACTIVE_VPN_NAI\" = \"1\" ]; then",
+            "    _VPN_UP_REASON=\"conn:vpn\"",
+            "    return 0",
+            "  fi",
             "  return 1",
             "}",
             "if vpn_is_up; then",
-            "  echo \"[OK] 检测到 VPN 已处于连接状态，无需重复恢复\"",
+            "  echo \"[OK] 检测到 VPN 已处于连接状态（\$_VPN_UP_REASON），无需重复恢复\"",
             "  exit 0",
             "fi",
         )

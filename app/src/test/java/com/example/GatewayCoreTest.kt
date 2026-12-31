@@ -1688,13 +1688,15 @@ class GatewayCoreTest {
             ).isFailure,
         )
 
-        // Restore script checks saved custom iface, tun_flags, and avoids matching NOT_VPN.
+        // Restore script checks saved custom iface, tun_flags, and scopes connectivity check to NetworkAgentInfo blocks.
         val saved = SavedVpnState.fromActive(active, ssid = "HomeWiFi", nowMillis = 1000L)
         val restoreScript = VpnController.buildRestoreScript(saved, selfPkg).getOrThrow()
         assertTrue(restoreScript.contains("ip link show dev 'celica0'"))
         assertTrue(restoreScript.contains("tun_flags"))
         assertFalse(restoreScript.contains("Transports:[^]]*VPN"))
-        assertTrue(restoreScript.contains("[Tt]ransports:[[:space:]]*([A-Za-z0-9_]+\\|)*VPN([^A-Za-z0-9_]|$)"))
+        assertTrue(restoreScript.contains("_VPN_UP_REASON"))
+        assertTrue(restoreScript.contains("NetworkAgentInfo"))
+        assertFalse(restoreScript.contains("dumpsys connectivity 2>/dev/null | grep -qE"))
 
         // Verify shell syntax and that the NOT_VPN regex does not false-positive on Wi-Fi networks.
         val shell = RootShell()
@@ -1762,6 +1764,21 @@ class GatewayCoreTest {
         assertEquals(proxyComp, rootActive.serviceComponent)
         assertEquals(12345, rootActive.ownerPid)
         assertEquals(0, rootActive.ownerUid)
+
+        // PKG_SVC prefers bg/core services over TileService / WorkManager / JobService helpers.
+        val pkgSvcActive = VpnController.parseInspectOutput(
+            output = """
+                VPN_IFACE=celica0
+                TUN_OWNER_PID=celica0:3932
+                TUN_OWNER_UID=celica0:3932:10607
+                TUN_OWNER_PKG=celica0:3932:10607:$singBoxPkg
+                PKG_SVC=* ServiceRecord{111 u0 $singBoxPkg/androidx.work.impl.background.systemjob.SystemJobService}
+                PKG_SVC=* ServiceRecord{222 u0 $singBoxPkg/.bg.TileService}
+                PKG_SVC=* ServiceRecord{333 u0 $singBoxPkg/.bg.VPNService}
+            """.trimIndent(),
+            selfPackageName = selfPkg,
+        )
+        assertEquals("$singBoxPkg/.bg.VPNService", pkgSvcActive.serviceComponent)
 
         val rootDisconnect = VpnController.buildDisconnectScript(rootActive, selfPkg).getOrThrow()
         assertTrue(rootDisconnect.contains("pid=12345"))
@@ -1838,10 +1855,59 @@ class GatewayCoreTest {
         val shell = RootShell()
         val inspectScript = VpnController.buildInspectScript()
         assertTrue(inspectScript.contains("/fdinfo/"))
+        assertTrue(inspectScript.contains("dumpsys activity services \"\$CP\""))
         listOf(inspectScript, rootDisconnect, daemonDisconnect, unresolvedDisconnect, rootRestore).forEach { script ->
             val syntaxCheck = shell.executeUnprivileged(listOf("sh", "-n", "-c", script), timeoutSeconds = 5)
             assertEquals("VPN script syntax error: ${syntaxCheck.stderr}", 0, syntaxCheck.exitCode)
         }
+
+        // Regression test: NetworkRequest/NetworkOffer mentioning Transports: VPN must NOT fool vpn_is_up().
+        val awkCheck = shell.executeUnprivileged(
+            listOf(
+                "sh",
+                "-c",
+                """
+                FAKE_DUMP='NetworkRequest [ LISTEN id=12, [ Transports: VPN Capabilities: INTERNET ] ]
+                NetworkAgentInfo{network{100} ni{WIFI CONNECTED} nc{[ Transports: WIFI Capabilities: INTERNET&NOT_VPN ]}}
+
+                NetworkAgentInfo{network{99} ni{VPN DISCONNECTED} nc{[ Transports: VPN Capabilities: INTERNET ]}}'
+                HIT="${'$'}(printf '%s\n' "${'$'}FAKE_DUMP" | awk '
+                  function flush_b() {
+                    if (b != "") {
+                      l = tolower(b)
+                      if (l !~ /state: disconnected|ni\{vpn disconnected/ && (l ~ /type: vpn.*connected/ || l ~ /ni\{vpn connected/ || l ~ /transports:[[:space:]]*([a-z0-9_]+\|)*vpn([^a-z0-9_]|$)/ || l ~ /transport_vpn/)) {
+                        print "1"; exit
+                      }
+                    }
+                    b = ""
+                  }
+                  /^[[:space:]]*NetworkAgentInfo\{/ { flush_b(); b = ${'$'}0; next }
+                  b != "" { if (${'$'}0 ~ /^[[:space:]]*${'$'}/) flush_b(); else if (length(b) < 6144) b = b " " ${'$'}0 }
+                  END { flush_b() }
+                ')"
+                [ -z "${'$'}HIT" ] || exit 11
+                REAL_DUMP='NetworkAgentInfo{network{104} ni{VPN CONNECTED} nc{[ Transports: VPN Capabilities: INTERNET ]}}'
+                HIT2="${'$'}(printf '%s\n' "${'$'}REAL_DUMP" | awk '
+                  function flush_b() {
+                    if (b != "") {
+                      l = tolower(b)
+                      if (l !~ /state: disconnected|ni\{vpn disconnected/ && (l ~ /type: vpn.*connected/ || l ~ /ni\{vpn connected/ || l ~ /transports:[[:space:]]*([a-z0-9_]+\|)*vpn([^a-z0-9_]|$)/ || l ~ /transport_vpn/)) {
+                        print "1"; exit
+                      }
+                    }
+                    b = ""
+                  }
+                  /^[[:space:]]*NetworkAgentInfo\{/ { flush_b(); b = ${'$'}0; next }
+                  b != "" { if (${'$'}0 ~ /^[[:space:]]*${'$'}/) flush_b(); else if (length(b) < 6144) b = b " " ${'$'}0 }
+                  END { flush_b() }
+                ')"
+                [ "${'$'}HIT2" = "1" ] || exit 22
+                exit 0
+                """.trimIndent(),
+            ),
+            timeoutSeconds = 5,
+        )
+        assertEquals("NetworkAgentInfo awk regression test failed (exit=${awkCheck.exitCode}, err=${awkCheck.stderr})", 0, awkCheck.exitCode)
     }
 }
 
