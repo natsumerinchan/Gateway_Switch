@@ -22,6 +22,10 @@
   - 支持「断连自动触发恢复 DHCP」：断开匹配 Wi-Fi 时自动清理 DNS NAT 覆盖规则（不强开 Wi-Fi）；切换到其他未匹配 Wi-Fi 时自动重新获取 DHCP。
   - 当多个方案绑定相同网卡与 Wi-Fi 名称时，自动优先应用其中最近一次应用过的方案（按 `lastAppliedAt` 降序，恢复 DHCP 或切换其他 Wi-Fi 后依然保留记忆）。
   - 自动应用前会校验当前内核实际路由与 DNS 状态，而非仅依赖数据库 `isLastApplied` 标记，确保设备重启后也能重新自动生效。
+- **单方案联动 VPN（自动断开 / 恢复）**：
+  - 可在单个方案编辑页单独开启「应用方案时自动断开 VPN，断开当前 Wi-Fi 时自动恢复」（方案卡片会显示「联动 VPN」徽章）。
+  - 兼容标准 `VpnService` 与 root/自定义网卡名 TUN 模式（如 sing-box 自定义 `celica0`）：结合 `/sys/class/net/*/tun_flags`、`/proc/<pid>/fdinfo` 精确反查持有隧道的进程 PID、UID/父进程链/命令行包名提取及按包名服务查询定位目标；断开时会先停止服务并强制停止应用、临时暂停「始终开启的 VPN」并在必要时安全终止残留的 root TUN 进程（保护系统关键进程与自身应用）。
+  - 断开当前 Wi-Fi 或切换至未匹配 Wi-Fi 时自动恢复原 VPN；设置页仅在存在待恢复记录时显示「待恢复的 VPN」手动恢复/清除卡片。
 - **Wi-Fi MAC 类型检测**：自动识别当前 Wi-Fi 使用「设备 MAC」还是「随机 MAC」（优先对比永久 MAC 与 `dumpsys wifi` 隐私设置，回退 LAA 本地管理位判定）；检测到随机 MAC 时会弹出醒目提示并暂停手动/自动应用方案（支持一键跳转系统 Wi-Fi 设置），避免持续断连重连循环。
 - **一键恢复 DHCP**：卸载本工具添加的 DNS NAT 重定向链；Wi-Fi 会重启接口重连，以太网会备份并移除系统静态配置文件（`ipconfig.txt`）后触发链路重协商。**恢复 DHCP 不会移除 `/data/adb/service.d/` 保底拉起脚本**。
 
@@ -62,7 +66,9 @@
 - **内核配置/系统接口检查**：
   - 一键通过 Root 批量检测内核版本、`iproute2 (ip)`、IPv4/IPv6 策略路由、IPv6 协议栈、`iptables`/`ip6tables nat` 表及 `ndc resolver setnetdns` 支持情况（首次授予 Root 权限时也会自动静默检测一次），结果持久化保存。
   - **点击任意检查项可展开查看详情**：显示从 `/proc/config.gz` 或 `/boot/config-*` 读取的具体 `CONFIG_*` 宏状态（如 `=y` / `=m` / `# CONFIG_... is not set`）以及实时命令探测输出（支持长按复制）；若内核未开启 `IKCONFIG`，也会列出相关宏名并提示以实时探测结果为准。
-  - **自动忽略不支持的功能**：检测为不支持的项目（如 Linux 4.14 常见缺失的 `ip6tables nat`、Android 10+ 移除的 `ndc resolver setnetdns` 等）在应用方案、脚本预览和 Wi-Fi 自动匹配时会自动跳过，避免报错告警或重复触发自动切换。
+  - **区分「不支持」与「已废弃」**：在 Android 10+（SDK ≥ 29）上已由系统移除的 `ndc resolver setnetdns` 会显示为灰色的「已废弃」（而非通过开启内核配置即可恢复的「不支持」）；统计摘要也会分别显示已废弃与不支持项。
+  - **自动忽略不支持/已废弃的功能**：如Android内核常见缺失的 `ip6tables nat`、Android 10+ 已废弃的 `ndc resolver setnetdns` 等，在应用方案、脚本预览和 Wi-Fi 自动匹配时会自动跳过，避免报错告警或重复触发自动切换。
+- **待恢复的 VPN（按需显示）**：仅在某方案应用时自动断开了 VPN 且尚未恢复时显示，支持一键手动恢复或清除记录。
 - **关于（设置子页）**：底部导航精简为 4 项（「切换面板 / 日志 / 工具 / 设置」），「关于」页位于「设置」底部子页（支持顶部与系统返回键）；展示开发者与贡献者 GitHub ID 及头像（本地缓存、离线回退首字母占位）、编译时读取的 `main` 分支提交数（无需联网更新统计）、应用简介、点击直跳浏览器的仓库与贡献者入口，以及默认折叠（展开/收起）的完整 MIT 许可证。
 
 ---
@@ -77,11 +83,15 @@
    - Android 7–9：优先调用 `ndc resolver setnetdns` + `flushnet`。
    - Android 10+（已移除 `ndc resolver setnetdns`）：自动回退到可逆的独立 NAT 链 `GWSW_DNS`（`iptables`/`ip6tables -t nat OUTPUT` 重定向 53 端口，并包含防回环 `-j RETURN` 规则），配置后尽力执行 `ndc resolver flushnet` / `flushdefaultif` 刷新旧缓存。若系统开启了私人 DNS（`private_dns_mode=hostname`），DoT 会绕过 53 端口重定向，脚本会给出提示。
    - 结合「内核配置/系统接口检查」的探测结果，自动跳过不支持的 `ndc`、策略路由表、IPv6 或 `iptables`/`ip6tables nat` 步骤，并在自动匹配核验中忽略已跳过字段以防循环切换。
-4. **Wi-Fi 自动匹配与断连恢复 DHCP**：
+4. **Wi-Fi 自动匹配、事件队列与断连恢复 DHCP**：
    - 前台 `MainViewModel` 与后台 `WifiMonitorService` 共享带互斥锁的 `WifiAutomationCoordinator`，避免并发重复执行 Root 命令。
+   - `WifiMonitorService` 使用 `Channel` 合并事件队列执行评估循环，不会因 Wi-Fi 连接/VPN 切换时的连续网络回调而取消正在进行的方案应用或 VPN 启停，并在重试等待期间可被新回调立即唤醒。
    - 自动匹配优先过滤覆盖当前活动网卡的方案，并在多个候选方案中按 `lastAppliedAt` 降序选中最近一次应用过的方案，随后再依次参考 `isLastApplied`、`sortOrder` 与 `updatedAt`。
    - 每次评估均核验实时内核路由与 DNS（而非仅看数据库标记），因此设备重启后若系统已回到 DHCP，即使数据库仍保留上次记录也会自动重新下发方案；若当前 Wi-Fi 使用随机 MAC，则自动暂停应用并提示用户改为设备 MAC。
-5. **关于系统设置与部分调试工具的显示差异**：本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），不会改动 Android `ConnectivityService` 内存中的 `IpConfiguration`；因此系统设置界面及部分仅读取 Java 网络信息 API 的调试工具仍可能显示原 DHCP/静态路由地址，不影响其他应用的实际路由走向。
+5. **VPN 联动检测与恢复机制**：
+   - 识别活跃 VPN 与隧道状态时仅解析 `dumpsys connectivity` 中处于活动状态的 `NetworkAgentInfo` 块（排除普通 Wi-Fi 的 `NOT_VPN` 以及系统常驻 `NetworkRequest` 中的 `Transports: VPN` 监听行），避免误判导致跳过恢复。
+   - 对非标准命名的 TUN 网卡（如启用了接口重命名的sing-box）结合内核 `tun_flags` 与 `/proc/<pid>/fdinfo` 反查真实进程及包名；恢复时依次尝试还原「始终开启的 VPN」、重启识别到的服务组件（区分 `VpnService` 与 `ProxyService` 等代理服务）或回退拉起应用主界面，并在日志中输出检测详情与诊断线索。
+6. **关于系统设置与部分调试工具的显示差异**：本工具直接修改 Linux 内核路由与防火墙表（流量实时生效），不会改动 Android `ConnectivityService` 内存中的 `IpConfiguration`；因此系统设置界面及部分仅读取 Java 网络信息 API 的调试工具仍可能显示原 DHCP/静态路由地址，不影响其他应用的实际路由走向。
 
 ---
 
@@ -136,10 +146,11 @@ app/src/main/java/com/example/
 │   ├── NetworkInspector.kt            # 系统 LinkProperties、内核实时路由/DNS、SSID、MAC 类型与公网 IP 检测
 │   ├── NetworkModels.kt               # 数据模型定义
 │   ├── RootShell.kt                   # su 进程执行封装（区分启动失败与超时，保留超时前部分输出）
+│   ├── VpnController.kt               # VPN 检测、自定义 TUN 归属反查、安全断开与恢复脚本生成
 │   ├── WebAccessChecker.kt            # 纯 Socket/TLS 双栈 HTTP HEAD 网页访问检测器（无需 curl/wget）
 │   └── WifiAutomationCoordinator.kt   # Wi-Fi 匹配、随机 MAC 拦截、内核态校验与自动恢复协调器
 ├── data/
-│   ├── AppDatabase.kt                 # Room 数据库
+│   ├── AppDatabase.kt                 # Room 数据库（含版本迁移）
 │   ├── AppPreferences.kt              # 主题模式、自动配置、通知显示、内核检查结果与保底脚本偏好
 │   ├── Daos.kt / Entities.kt          # 方案与执行日志表
 │   └── GatewayRepository.kt           # 数据仓库层
