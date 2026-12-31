@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.core.KernelCapabilities
 import com.example.core.NotificationDisplayConfig
+import com.example.core.SavedVpnState
 import org.json.JSONObject
 
 class AppPreferences(context: Context) {
@@ -34,6 +35,43 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_CONFIG_ENABLED, true)
         set(value) {
             prefs.edit().putBoolean(KEY_AUTO_CONFIG_ENABLED, value).apply()
+        }
+
+    var savedVpnState: SavedVpnState?
+        get() {
+            val raw = prefs.getString(KEY_SAVED_VPN_STATE_JSON, null).orEmpty()
+            if (raw.isBlank()) return null
+            return runCatching {
+                val json = JSONObject(raw)
+                SavedVpnState(
+                    packageName = json.optString("pkg", ""),
+                    serviceComponent = json.optString("comp", ""),
+                    interfaceName = json.optString("iface", ""),
+                    wasAlwaysOn = json.optBoolean("alwaysOn", false),
+                    wasLockdown = json.optBoolean("lockdown", false),
+                    isLegacy = json.optBoolean("legacy", false),
+                    disconnectedOnSsid = json.optString("ssid", "").takeIf { it.isNotBlank() },
+                    disconnectedAtMillis = json.optLong("ts", 0L),
+                ).takeIf { it.hasTarget }
+            }.getOrNull()
+        }
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null || !value.hasTarget) {
+                editor.remove(KEY_SAVED_VPN_STATE_JSON)
+            } else {
+                val json = JSONObject()
+                    .put("pkg", value.packageName)
+                    .put("comp", value.serviceComponent)
+                    .put("iface", value.interfaceName)
+                    .put("alwaysOn", value.wasAlwaysOn)
+                    .put("lockdown", value.wasLockdown)
+                    .put("legacy", value.isLegacy)
+                    .put("ssid", value.disconnectedOnSsid.orEmpty())
+                    .put("ts", value.disconnectedAtMillis)
+                editor.putString(KEY_SAVED_VPN_STATE_JSON, json.toString())
+            }
+            editor.apply()
         }
 
     var notificationDisplayConfig: NotificationDisplayConfig
@@ -163,6 +201,7 @@ class AppPreferences(context: Context) {
         private const val KEY_BOOT_DELAY_SECONDS = "boot_delay_seconds"
         private const val KEY_BG_WIFI_MONITOR_ENABLED = "bg_wifi_monitor_enabled"
         private const val KEY_AUTO_CONFIG_ENABLED = "auto_config_enabled"
+        private const val KEY_SAVED_VPN_STATE_JSON = "saved_vpn_state_json"
         private const val KEY_NOTIFY_SHOW_SSID = "notify_show_ssid"
         private const val KEY_NOTIFY_SHOW_IFACE_IP = "notify_show_iface_ip"
         private const val KEY_NOTIFY_SHOW_IFACE_NAME = "notify_show_iface_name"

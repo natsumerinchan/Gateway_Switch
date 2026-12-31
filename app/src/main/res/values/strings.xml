@@ -62,6 +62,7 @@
     <string name="badge_ipv6">IPv6</string>
     <string name="badge_no_ipv6">仅 IPv4</string>
     <string name="badge_wifi_auto_dhcp">断连恢复 DHCP</string>
+    <string name="badge_auto_disconnect_vpn">联动 VPN</string>
 
     <!-- Editor -->
     <string name="editor_title_new">新建配置方案</string>
@@ -95,6 +96,9 @@
     <string name="editor_wifi_keepalive_hint_title">建议开启后台保活与自启权限</string>
     <string name="editor_wifi_keepalive_hint_desc">检测到后台常驻监测或忽略电池优化尚未开启。为确保熄屏、清理后台或重启后仍能自动匹配 Wi-Fi 并断连恢复 DHCP，请前往“设置 → 后台保活与自启权限”完成设置。</string>
     <string name="editor_wifi_keepalive_hint_btn">去设置</string>
+    <string name="editor_section_vpn">VPN 联动控制</string>
+    <string name="editor_vpn_switch_title">应用此方案时断开 VPN</string>
+    <string name="editor_vpn_switch_desc">开启后，手动或自动应用本方案时自动断开当前 VPN 连接，并在断开当前 Wi-Fi 时自动恢复。</string>
 
     <!-- Dialogs & messages -->
     <string name="dialog_delete_title">删除配置方案</string>
@@ -463,6 +467,22 @@
     <string name="auto_apply_toast_failed">自动切换失败（退出码 %1$d），请在日志中查看详情</string>
     <string name="auto_restore_toast_success">%1$s（%2$s）</string>
     <string name="auto_restore_toast_failed">自动恢复 DHCP 失败（退出码 %1$d），请查看日志</string>
+
+    <!-- VPN auto-disconnect & restore -->
+    <string name="settings_vpn_card_title">待恢复的 VPN</string>
+    <string name="settings_vpn_pending_title">待恢复 VPN：%1$s</string>
+    <string name="settings_vpn_pending_ssid">断开于 Wi-Fi：%1$s（断开后将自动恢复）</string>
+    <string name="settings_vpn_restore_now_btn">立即恢复</string>
+    <string name="settings_vpn_clear_btn">清除</string>
+    <string name="settings_vpn_always_on_note">提示：若在系统设置中为 VPN 应用开启「始终开启的 VPN」，本工具会临时暂停并在断开 Wi-Fi 时原样恢复，可实现最稳定的无感自动重连；否则会尝试重启 VPN 服务或拉起应用。</string>
+    <string name="vpn_disconnect_log_name">应用方案自动断开 VPN · %1$s</string>
+    <string name="vpn_disconnect_toast_success">已自动断开 VPN：%1$s（断开当前 Wi-Fi 时将自动恢复）</string>
+    <string name="vpn_disconnect_toast_failed">自动断开 VPN 失败，请查看日志</string>
+    <string name="vpn_restore_disconnect_reason">断开 Wi-Fi 自动恢复 VPN（%1$s）</string>
+    <string name="vpn_restore_switch_reason">切换 Wi-Fi 自动恢复 VPN（%1$s → %2$s）</string>
+    <string name="vpn_restore_manual_reason">手动恢复 VPN · %1$s</string>
+    <string name="vpn_restore_toast_success">已尝试恢复 VPN：%1$s</string>
+    <string name="vpn_restore_toast_failed">恢复 VPN 失败（退出码 %1$d），请查看日志</string>
 
     <!-- Diagnostics / Inspector / DNS / Shell -->
     <string name="dns_override_ipv4_nat">IPv4 DNS NAT 重定向</string>

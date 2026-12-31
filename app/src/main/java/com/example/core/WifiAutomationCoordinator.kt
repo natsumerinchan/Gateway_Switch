@@ -12,6 +12,7 @@ sealed interface WifiAutomationEvent {
     data class Toast(val message: String) : WifiAutomationEvent
     data class Applied(val profileId: Long, val targetInterface: String, val ssid: String?) : WifiAutomationEvent
     data class AutoRestoredDhcp(val interfaceName: String) : WifiAutomationEvent
+    data class VpnStateChanged(val savedVpn: SavedVpnState?) : WifiAutomationEvent
 }
 
 enum class WifiEvaluateOutcome {
@@ -39,12 +40,14 @@ object WifiAutomationCoordinator {
     private const val SWITCH_COOLDOWN_MS = 20_000L
     private const val DISCONNECT_COOLDOWN_MS = 10_000L
     private const val APPLY_RETRY_COOLDOWN_MS = 15_000L
+    private const val VPN_RESTORE_COOLDOWN_MS = 10_000L
 
     private val mutex = Mutex()
     private var previousWifiSsid: String? = null
     private var lastAutoAppliedSsid: String? = null
     private var suppressedAutoApplySsid: String? = null
     private var lastAutoRestoredAtMs: Long = 0L
+    private var lastVpnRestoredAtMs: Long = 0L
     private var lastAutoApplyAttemptSsid: String? = null
     private var lastAutoApplyAttemptProfileId: Long? = null
     private var lastAutoApplyAttemptAtMs: Long = 0L
@@ -231,6 +234,22 @@ object WifiAutomationCoordinator {
             }
 
             if (!preferences.autoConfigEnabled) {
+                // Even if Wi-Fi auto-config is paused, still honor VPN auto-restore when disconnecting Wi-Fi.
+                if (currentSsid == null &&
+                    shouldRestoreVpnOnWifiDisconnect(prevSsid, currentSsid, preferences)
+                ) {
+                    restoreVpnIfSaved(
+                        context = context,
+                        reasonLabel = context.getString(
+                            R.string.vpn_restore_disconnect_reason,
+                            prevSsid ?: preferences.savedVpnState?.disconnectedOnSsid
+                                ?: context.getString(R.string.auto_restore_disconnected_fallback),
+                        ),
+                        rootShell = rootShell,
+                        repository = repository,
+                        preferences = preferences,
+                    )
+                }
                 return WifiEvaluateOutcome.IDLE
             }
 
@@ -305,10 +324,12 @@ object WifiAutomationCoordinator {
                         kernelCapabilities = kernelCaps,
                         rootShell = rootShell,
                         repository = repository,
+                        preferences = preferences,
                     )
                 }
 
                 // Switched to an unmatched Wi-Fi: renew DHCP if previously applied profile requests it
+                var outcome = WifiEvaluateOutcome.IDLE
                 if (lastApplied != null &&
                     lastApplied.wifiSsidMatchEnabled &&
                     lastApplied.autoRestoreDhcpOnDisconnect &&
@@ -319,7 +340,7 @@ object WifiAutomationCoordinator {
                     val needsRestore = prevSsid != null ||
                         targetSnap?.activeDnsOverrideNote?.isNotBlank() == true
                     if (needsRestore) {
-                        return restoreDhcpAuto(
+                        outcome = restoreDhcpAuto(
                             context = context,
                             profile = lastApplied,
                             interfaceName = targetIface,
@@ -334,10 +355,25 @@ object WifiAutomationCoordinator {
                         )
                     }
                 }
-                return WifiEvaluateOutcome.IDLE
+                if (shouldRestoreVpnOnWifiDisconnect(prevSsid, currentSsid, preferences)) {
+                    restoreVpnIfSaved(
+                        context = context,
+                        reasonLabel = context.getString(
+                            R.string.vpn_restore_switch_reason,
+                            prevSsid ?: preferences.savedVpnState?.disconnectedOnSsid
+                                ?: context.getString(R.string.auto_restore_prev_wifi_fallback),
+                            currentSsid,
+                        ),
+                        rootShell = rootShell,
+                        repository = repository,
+                        preferences = preferences,
+                    )
+                }
+                return outcome
             } else {
                 // Disconnected from Wi-Fi: clean NAT/override rules only if we actually were connected
                 // or a live DNS NAT override rule is present (prevents spurious log noise right after reboot).
+                var outcome = WifiEvaluateOutcome.IDLE
                 if (lastApplied != null &&
                     lastApplied.wifiSsidMatchEnabled &&
                     lastApplied.autoRestoreDhcpOnDisconnect &&
@@ -348,7 +384,7 @@ object WifiAutomationCoordinator {
                     val needsCleanup = prevSsid != null ||
                         targetSnap?.activeDnsOverrideNote?.isNotBlank() == true
                     if (needsCleanup) {
-                        return restoreDhcpAuto(
+                        outcome = restoreDhcpAuto(
                             context = context,
                             profile = lastApplied,
                             interfaceName = targetIface,
@@ -362,7 +398,20 @@ object WifiAutomationCoordinator {
                         )
                     }
                 }
-                return WifiEvaluateOutcome.IDLE
+                if (shouldRestoreVpnOnWifiDisconnect(prevSsid, currentSsid, preferences)) {
+                    restoreVpnIfSaved(
+                        context = context,
+                        reasonLabel = context.getString(
+                            R.string.vpn_restore_disconnect_reason,
+                            prevSsid ?: preferences.savedVpnState?.disconnectedOnSsid
+                                ?: context.getString(R.string.auto_restore_disconnected_fallback),
+                        ),
+                        rootShell = rootShell,
+                        repository = repository,
+                        preferences = preferences,
+                    )
+                }
+                return outcome
             }
         } finally {
             mutex.unlock()
@@ -378,6 +427,7 @@ object WifiAutomationCoordinator {
         kernelCapabilities: KernelCapabilities?,
         rootShell: RootShell,
         repository: GatewayRepository,
+        preferences: AppPreferences,
     ): WifiEvaluateOutcome {
         val selectedIfaces = IpValidator.parseInterfaceList(profile.interfaceName)
         val isAuto = GatewayCommandBuilder.isAutoInterface(profile.interfaceName)
@@ -395,6 +445,15 @@ object WifiAutomationCoordinator {
         lastAutoApplyAttemptSsid = matchedSsid
         lastAutoApplyAttemptProfileId = profile.id
         lastAutoApplyAttemptAtMs = System.currentTimeMillis()
+
+        disconnectVpnIfNeeded(
+            context = context,
+            profile = profile,
+            currentSsid = matchedSsid,
+            rootShell = rootShell,
+            repository = repository,
+            preferences = preferences,
+        )
 
         val result = rootShell.execute(scriptResult.getOrThrow(), timeoutSeconds = 25)
         repository.recordExecutionLog(
@@ -471,5 +530,114 @@ object WifiAutomationCoordinator {
             )
             WifiEvaluateOutcome.FAILED
         }
+    }
+
+    /**
+     * Pure decision helper for whether a saved VPN should be restored upon the observed Wi-Fi transition.
+     */
+    fun shouldRestoreVpnOnTransition(
+        savedVpn: SavedVpnState?,
+        prevSsid: String?,
+        currentSsid: String?,
+        nowMs: Long,
+        lastRestoredAtMs: Long,
+    ): Boolean {
+        if (savedVpn == null || !savedVpn.hasTarget) return false
+        if (nowMs - lastRestoredAtMs < VPN_RESTORE_COOLDOWN_MS) return false
+        val savedSsid = savedVpn.disconnectedOnSsid
+        if (currentSsid == null) {
+            return prevSsid != null || savedSsid != null
+        }
+        // Left the Wi-Fi where the VPN was paused and joined a different unmatched Wi-Fi.
+        return savedSsid != null && prevSsid == savedSsid && currentSsid != savedSsid
+    }
+
+    private fun shouldRestoreVpnOnWifiDisconnect(
+        prevSsid: String?,
+        currentSsid: String?,
+        preferences: AppPreferences,
+    ): Boolean = shouldRestoreVpnOnTransition(
+        savedVpn = preferences.savedVpnState,
+        prevSsid = prevSsid,
+        currentSsid = currentSsid,
+        nowMs = System.currentTimeMillis(),
+        lastRestoredAtMs = lastVpnRestoredAtMs,
+    )
+
+    suspend fun disconnectVpnIfNeeded(
+        context: Context,
+        profile: GatewayProfile,
+        currentSsid: String?,
+        rootShell: RootShell,
+        repository: GatewayRepository,
+        preferences: AppPreferences,
+    ) {
+        if (!profile.autoDisconnectVpn) return
+        val active = VpnController.inspectActiveVpn(context, rootShell)
+        if (!active.isActive) return
+
+        val saved = SavedVpnState.fromActive(active, currentSsid)
+        val scriptResult = VpnController.buildDisconnectScript(active, selfPackageName = context.packageName)
+        if (scriptResult.isFailure) {
+            _events.tryEmit(
+                WifiAutomationEvent.Toast(
+                    context.getString(R.string.vpn_disconnect_toast_failed),
+                ),
+            )
+            return
+        }
+
+        val result = rootShell.execute(scriptResult.getOrThrow(), timeoutSeconds = 12)
+        repository.recordExecutionLog(
+            profileName = context.getString(R.string.vpn_disconnect_log_name, saved.displayLabel),
+            interfaceName = active.interfaceName.ifBlank { "vpn" },
+            result = result,
+        )
+        if (result.isSuccess && saved.hasTarget) {
+            preferences.savedVpnState = saved
+            lastVpnRestoredAtMs = 0L
+            _events.tryEmit(WifiAutomationEvent.VpnStateChanged(saved))
+            _events.tryEmit(
+                WifiAutomationEvent.Toast(
+                    context.getString(R.string.vpn_disconnect_toast_success, saved.displayLabel),
+                ),
+            )
+        }
+    }
+
+    suspend fun restoreVpnIfSaved(
+        context: Context,
+        reasonLabel: String,
+        rootShell: RootShell,
+        repository: GatewayRepository,
+        preferences: AppPreferences,
+    ): Boolean {
+        val saved = preferences.savedVpnState ?: return false
+        val scriptResult = VpnController.buildRestoreScript(saved, selfPackageName = context.packageName)
+        if (scriptResult.isFailure) {
+            preferences.savedVpnState = null
+            _events.tryEmit(WifiAutomationEvent.VpnStateChanged(null))
+            return false
+        }
+
+        lastVpnRestoredAtMs = System.currentTimeMillis()
+        val result = rootShell.execute(scriptResult.getOrThrow(), timeoutSeconds = 15)
+        repository.recordExecutionLog(
+            profileName = reasonLabel,
+            interfaceName = saved.interfaceName.ifBlank { "vpn" },
+            result = result,
+        )
+        preferences.savedVpnState = null
+        _events.tryEmit(WifiAutomationEvent.VpnStateChanged(null))
+        _events.tryEmit(
+            WifiAutomationEvent.Toast(
+                if (result.isSuccess) {
+                    context.getString(R.string.vpn_restore_toast_success, saved.displayLabel)
+                } else {
+                    context.getString(R.string.vpn_restore_toast_failed, result.exitCode)
+                },
+            ),
+        )
+        return result.isSuccess
     }
 }

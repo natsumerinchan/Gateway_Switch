@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,6 +98,8 @@ fun SettingsScreen(
     state: MainUiState,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleAutoConfig: (Boolean) -> Unit,
+    onRestoreSavedVpn: () -> Unit,
+    onClearSavedVpn: () -> Unit,
     onUpdateNotificationDisplayConfig: (NotificationDisplayConfig) -> Unit,
     onToggleBackgroundMonitor: (Boolean) -> Unit,
     onRequestBatteryOptimization: () -> Unit,
@@ -245,6 +248,64 @@ fun SettingsScreen(
                         onCheckedChange = onToggleAutoConfig,
                         modifier = Modifier.testTag("settings_auto_config_switch"),
                     )
+                }
+            }
+
+            // Show pending VPN recovery card only when a profile has paused a VPN awaiting restore
+            state.savedVpnState?.let { savedVpn ->
+                SettingsCard(
+                    icon = Icons.Filled.VpnLock,
+                    title = stringResource(R.string.settings_vpn_card_title),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.settings_vpn_pending_title,
+                            savedVpn.displayLabel,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (savedVpn.disconnectedOnSsid != null) {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_vpn_pending_ssid,
+                                savedVpn.disconnectedOnSsid,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = onRestoreSavedVpn,
+                            enabled = !state.isRestoringVpn,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_vpn_restore_now_button"),
+                        ) {
+                            if (state.isRestoringVpn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(stringResource(R.string.settings_vpn_restore_now_btn))
+                        }
+                        OutlinedButton(
+                            onClick = onClearSavedVpn,
+                            enabled = !state.isRestoringVpn,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_vpn_clear_pending_button"),
+                        ) {
+                            Text(stringResource(R.string.settings_vpn_clear_btn))
+                        }
+                    }
                 }
             }
 

@@ -17,7 +17,9 @@ import com.example.core.MonitorNotificationStrings
 import com.example.core.NetworkInspector
 import com.example.core.NotificationDisplayConfig
 import com.example.core.RootShell
+import com.example.core.SavedVpnState
 import com.example.core.TracerouteIpMode
+import com.example.core.VpnController
 import com.example.core.WebAccessChecker
 import com.example.core.WebCheckFamily
 import com.example.core.WebCheckIpMode
@@ -1484,6 +1486,129 @@ class GatewayCoreTest {
                 profile,
                 snapWithoutV6DnsApplied.copy(ipv4Gateway = "192.168.1.1"),
                 caps,
+            ),
+        )
+    }
+
+    @Test
+    fun vpnControllerDetectDisconnectRestoreAndSyntax() = runBlocking {
+        val sampleOutput = """
+            ALWAYS_ON_APP=com.github.metacubex.clash.meta
+            ALWAYS_ON_LOCKDOWN=1
+            VPN_IFACE=tun0
+            VPN_CONN=ni{[type: VPN[], state: CONNECTED/CONNECTED]} lp{{InterfaceName: tun0}}
+            VPN_MGR=mPackage = com.github.metacubex.clash.meta
+            VPN_SVC=* ServiceRecord{abcd u0 com.github.metacubex.clash.meta/.service.ClashVpnService}
+            VPN_UID_PKG=10256:com.github.metacubex.clash.meta
+        """.trimIndent()
+        val active = VpnController.parseInspectOutput(
+            output = sampleOutput,
+            connectivityFallbackActive = true,
+            connectivityFallbackIface = "tun0",
+            selfPackageName = "com.aistudio.gatewayswitch.rkpwzm",
+        )
+        assertTrue(active.isActive)
+        assertEquals("tun0", active.interfaceName)
+        assertEquals("com.github.metacubex.clash.meta", active.packageName)
+        assertEquals("com.github.metacubex.clash.meta/.service.ClashVpnService", active.serviceComponent)
+        assertTrue(active.isAlwaysOn)
+        assertTrue(active.isLockdown)
+        assertFalse(active.isLegacy)
+
+        // When no tunnel is active, a lingering background service must not trigger false active state.
+        val idle = VpnController.parseInspectOutput(
+            output = """
+                ALWAYS_ON_APP=com.github.metacubex.clash.meta
+                VPN_SVC=* ServiceRecord{abcd u0 com.github.metacubex.clash.meta/.service.ClashVpnService}
+            """.trimIndent(),
+            connectivityFallbackActive = false,
+            selfPackageName = "com.aistudio.gatewayswitch.rkpwzm",
+        )
+        assertFalse(idle.isActive)
+
+        // Legacy VPN detection without package name.
+        val legacy = VpnController.parseInspectOutput(
+            output = """
+                VPN_IFACE=ppp0
+                VPN_CONN=ni{[type: VPN[], state: CONNECTED/CONNECTED]} [Legacy VPN]
+            """.trimIndent(),
+        )
+        assertTrue(legacy.isActive)
+        assertTrue(legacy.isLegacy)
+        assertEquals("ppp0", legacy.interfaceName)
+        assertEquals("", legacy.packageName)
+
+        // Shell injection & self-package protection guards.
+        assertTrue(
+            VpnController.buildDisconnectScript(
+                active.copy(packageName = "com.bad;reboot"),
+            ).isFailure,
+        )
+        assertTrue(
+            VpnController.buildDisconnectScript(
+                active.copy(packageName = "com.aistudio.gatewayswitch.rkpwzm"),
+                selfPackageName = "com.aistudio.gatewayswitch.rkpwzm",
+            ).isFailure,
+        )
+        assertTrue(
+            VpnController.buildRestoreScript(
+                SavedVpnState(packageName = "com.aistudio.gatewayswitch.rkpwzm"),
+                selfPackageName = "com.aistudio.gatewayswitch.rkpwzm",
+            ).isFailure,
+        )
+
+        val saved = SavedVpnState.fromActive(active, ssid = "HomeWiFi", nowMillis = 1000L)
+        val inspectScript = VpnController.buildInspectScript()
+        val disconnectScript = VpnController.buildDisconnectScript(active, "com.aistudio.gatewayswitch.rkpwzm").getOrThrow()
+        val restoreScript = VpnController.buildRestoreScript(saved, "com.aistudio.gatewayswitch.rkpwzm").getOrThrow()
+        assertTrue(disconnectScript.contains("settings delete secure always_on_vpn_app"))
+        assertTrue(disconnectScript.contains("settings delete secure always_on_vpn_lockdown"))
+        assertTrue(disconnectScript.contains("am force-stop 'com.github.metacubex.clash.meta'"))
+        assertTrue(restoreScript.contains("settings put secure always_on_vpn_app 'com.github.metacubex.clash.meta'"))
+        assertTrue(restoreScript.contains("settings put secure always_on_vpn_lockdown 1"))
+        assertTrue(restoreScript.contains("am start-foreground-service -a android.net.VpnService -n 'com.github.metacubex.clash.meta/.service.ClashVpnService'"))
+
+        val shell = RootShell()
+        listOf(inspectScript, disconnectScript, restoreScript).forEach { script ->
+            val syntaxCheck = shell.executeUnprivileged(listOf("sh", "-n", "-c", script), timeoutSeconds = 5)
+            assertEquals("VPN script syntax error: ${syntaxCheck.stderr}", 0, syntaxCheck.exitCode)
+        }
+
+        // Transition decision checks.
+        assertTrue(
+            WifiAutomationCoordinator.shouldRestoreVpnOnTransition(
+                savedVpn = saved,
+                prevSsid = "HomeWiFi",
+                currentSsid = null,
+                nowMs = 20_000L,
+                lastRestoredAtMs = 0L,
+            ),
+        )
+        assertTrue(
+            WifiAutomationCoordinator.shouldRestoreVpnOnTransition(
+                savedVpn = saved,
+                prevSsid = "HomeWiFi",
+                currentSsid = "OfficeWiFi",
+                nowMs = 20_000L,
+                lastRestoredAtMs = 0L,
+            ),
+        )
+        assertFalse(
+            WifiAutomationCoordinator.shouldRestoreVpnOnTransition(
+                savedVpn = saved,
+                prevSsid = "HomeWiFi",
+                currentSsid = "HomeWiFi",
+                nowMs = 20_000L,
+                lastRestoredAtMs = 0L,
+            ),
+        )
+        assertFalse(
+            WifiAutomationCoordinator.shouldRestoreVpnOnTransition(
+                savedVpn = null,
+                prevSsid = "HomeWiFi",
+                currentSsid = null,
+                nowMs = 20_000L,
+                lastRestoredAtMs = 0L,
             ),
         )
     }

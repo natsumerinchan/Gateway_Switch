@@ -106,7 +106,8 @@ class WifiMonitorService : Service() {
                             updateNotificationFromCache()
                         }
                     }
-                    is com.example.core.WifiAutomationEvent.Toast -> Unit
+                    is com.example.core.WifiAutomationEvent.Toast,
+                    is com.example.core.WifiAutomationEvent.VpnStateChanged -> Unit
                 }
             }
         }

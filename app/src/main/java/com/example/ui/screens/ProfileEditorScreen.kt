@@ -103,6 +103,7 @@ fun ProfileEditorScreen(
     var wifiSsidMatchEnabled by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.wifiSsidMatchEnabled) }
     var matchedWifiSsids by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.matchedWifiSsids) }
     var autoRestoreDhcpOnDisconnect by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.autoRestoreDhcpOnDisconnect) }
+    var autoDisconnectVpn by remember(initial.id, initial.updatedAt) { mutableStateOf(initial.autoDisconnectVpn) }
     var colorTag by remember(initial.id, initial.updatedAt) { mutableIntStateOf(initial.colorTag) }
     var validationErrors by remember { mutableStateOf<List<String>>(emptyList()) }
 
@@ -122,6 +123,7 @@ fun ProfileEditorScreen(
             wifiSsidMatchEnabled = wifiSsidMatchEnabled,
             matchedWifiSsids = matchedWifiSsids.trim(),
             autoRestoreDhcpOnDisconnect = wifiSsidMatchEnabled && autoRestoreDhcpOnDisconnect,
+            autoDisconnectVpn = autoDisconnectVpn,
             colorTag = colorTag,
         )
     }
@@ -693,6 +695,41 @@ fun ProfileEditorScreen(
                                 }
                             }
                         }
+                    }
+
+                    // VPN disconnect/restore linkage (per-profile)
+                    EditorSectionCard(title = stringResource(R.string.editor_section_vpn)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.editor_vpn_switch_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = stringResource(R.string.editor_vpn_switch_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = autoDisconnectVpn,
+                                onCheckedChange = { autoDisconnectVpn = it },
+                                modifier = Modifier.testTag("editor_vpn_auto_disconnect_switch"),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.settings_vpn_always_on_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        )
                     }
 
                     // Bottom Save + Preview buttons

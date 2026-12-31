@@ -28,6 +28,7 @@ import com.example.core.ProfileValidationException
 import com.example.core.PublicIpState
 import com.example.core.RootShell
 import com.example.core.RootStatus
+import com.example.core.SavedVpnState
 import com.example.core.ShellMessages
 import com.example.core.TracerouteIpMode
 import com.example.core.WebAccessChecker
@@ -107,6 +108,8 @@ data class MainUiState(
     val hasNotificationPermission: Boolean = true,
     val oemLabel: String = "",
     val autoConfigEnabled: Boolean = true,
+    val savedVpnState: SavedVpnState? = null,
+    val isRestoringVpn: Boolean = false,
     val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val kernelCapabilities: KernelCapabilities? = null,
@@ -189,6 +192,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val hasNotificationPermission: Boolean = true,
         val oemLabel: String = "",
         val autoConfigEnabled: Boolean = true,
+        val savedVpnState: SavedVpnState? = null,
+        val isRestoringVpn: Boolean = false,
         val notificationDisplayConfig: NotificationDisplayConfig = NotificationDisplayConfig(),
         val themeMode: ThemeMode = ThemeMode.SYSTEM,
         val kernelCapabilities: KernelCapabilities? = null,
@@ -207,6 +212,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hasNotificationPermission = BackgroundMonitorHelper.hasNotificationPermission(application),
             oemLabel = BackgroundMonitorHelper.detectOemLabel(application),
             autoConfigEnabled = preferences.autoConfigEnabled,
+            savedVpnState = preferences.savedVpnState,
             notificationDisplayConfig = preferences.notificationDisplayConfig,
             themeMode = preferences.themeMode,
             kernelCapabilities = preferences.kernelCapabilities,
@@ -261,6 +267,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hasNotificationPermission = e.hasNotificationPermission,
             oemLabel = e.oemLabel,
             autoConfigEnabled = e.autoConfigEnabled,
+            savedVpnState = e.savedVpnState,
+            isRestoringVpn = e.isRestoringVpn,
             notificationDisplayConfig = e.notificationDisplayConfig,
             themeMode = e.themeMode,
             kernelCapabilities = e.kernelCapabilities,
@@ -294,6 +302,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     is WifiAutomationEvent.AutoRestoredDhcp -> {
                         delay(800)
                         refreshNetwork(useRoot = true, fetchPublicIp = true, allowWifiAutomation = false)
+                    }
+                    is WifiAutomationEvent.VpnStateChanged -> {
+                        ephemeral.update { it.copy(savedVpnState = event.savedVpn) }
                     }
                 }
             }
@@ -418,6 +429,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hasNotificationPermission = BackgroundMonitorHelper.hasNotificationPermission(app),
                 oemLabel = BackgroundMonitorHelper.detectOemLabel(app),
                 autoConfigEnabled = preferences.autoConfigEnabled,
+                savedVpnState = preferences.savedVpnState,
                 notificationDisplayConfig = preferences.notificationDisplayConfig,
                 themeMode = preferences.themeMode,
             )
@@ -427,6 +439,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: ThemeMode) {
         preferences.themeMode = mode
         ephemeral.update { it.copy(themeMode = mode) }
+    }
+
+    fun restoreSavedVpnNow() {
+        if (ephemeral.value.rootStatus != RootStatus.GRANTED) {
+            ephemeral.update { it.copy(showNoRootDialog = true) }
+            return
+        }
+        val saved = preferences.savedVpnState ?: return
+        if (ephemeral.value.isRestoringVpn) return
+        viewModelScope.launch {
+            ephemeral.update { it.copy(isRestoringVpn = true) }
+            try {
+                WifiAutomationCoordinator.restoreVpnIfSaved(
+                    context = getApplication(),
+                    reasonLabel = str(R.string.vpn_restore_manual_reason, saved.displayLabel),
+                    rootShell = rootShell,
+                    repository = repository,
+                    preferences = preferences,
+                )
+            } finally {
+                ephemeral.update {
+                    it.copy(
+                        isRestoringVpn = false,
+                        savedVpnState = preferences.savedVpnState,
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearSavedVpnState() {
+        preferences.savedVpnState = null
+        ephemeral.update { it.copy(savedVpnState = null) }
     }
 
     fun checkKernelCapabilities() {
@@ -1095,6 +1140,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         ephemeral.update { it.copy(applyingProfileId = profile.id) }
         try {
+            WifiAutomationCoordinator.disconnectVpnIfNeeded(
+                context = getApplication(),
+                profile = profile,
+                currentSsid = matchedSsid,
+                rootShell = rootShell,
+                repository = repository,
+                preferences = preferences,
+            )
             val result = rootShell.execute(script, timeoutSeconds = 25)
             repository.recordExecutionLog(
                 profileName = profile.name,

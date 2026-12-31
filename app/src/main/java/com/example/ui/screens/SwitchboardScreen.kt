@@ -1206,6 +1206,12 @@ private fun GatewayProfileCard(
                         )
                     }
                 }
+                if (profile.autoDisconnectVpn) {
+                    SmallTagPill(
+                        text = stringResource(R.string.badge_auto_disconnect_vpn),
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
             }
 
             // Details grid

@@ -25,6 +25,7 @@ data class GatewayProfile(
     val wifiSsidMatchEnabled: Boolean = false,
     val matchedWifiSsids: String = "",
     val autoRestoreDhcpOnDisconnect: Boolean = false,
+    val autoDisconnectVpn: Boolean = false,
     val colorTag: Int = 0,
     val isLastApplied: Boolean = false,
     val lastAppliedAt: Long? = null,

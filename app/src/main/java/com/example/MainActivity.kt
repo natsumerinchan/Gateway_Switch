@@ -356,6 +356,8 @@ private fun GatewaySwitchApp(
                                         state = state,
                                         onSelectThemeMode = viewModel::setThemeMode,
                                         onToggleAutoConfig = viewModel::setAutoConfigEnabled,
+                                        onRestoreSavedVpn = viewModel::restoreSavedVpnNow,
+                                        onClearSavedVpn = viewModel::clearSavedVpnState,
                                         onUpdateNotificationDisplayConfig = viewModel::updateNotificationDisplayConfig,
                                         onToggleBackgroundMonitor = { enabled ->
                                             if (enabled &&
