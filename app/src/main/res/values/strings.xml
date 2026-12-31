@@ -247,11 +247,13 @@
     <string name="about_intro_title">应用简介</string>
     <string name="about_intro_body">「网关切换器」是一款面向已 Root Android 设备的开源局域网路由控制工具，适合在旁路由（如 OpenWrt）与主路由之间快速切换网关、IPv4/IPv6 路由和 DNS 配置。</string>
     <string name="about_feature_switch_title">多网卡与方案一键切换</string>
-    <string name="about_feature_switch_desc">支持 auto 共用模式及多网卡勾选，兼容任意网卡命名，严格校验所有输入防止命令注入。</string>
-    <string name="about_feature_inspect_title">内核态观测与双栈诊断</string>
-    <string name="about_feature_inspect_desc">实时读取内核路由与全部 IPv6 地址（公网、临时、ULA、链路本地），内置原生双栈网页访问检测（HTTP 200 及当前 DNS 显示）、ping / nslookup / traceroute 与路由表查看。</string>
+    <string name="about_feature_switch_desc">保留路由器/DHCP 分配的局域网 IPv4 地址，仅切换 IPv4/IPv6 网关与 DNS；支持 auto 共用模式及多网卡勾选，严格校验所有输入防止命令注入。</string>
+    <string name="about_feature_vpn_title">单方案联动 VPN</string>
+    <string name="about_feature_vpn_desc">可在单个方案内单独开启：应用时自动断开 VPN（兼容自定义 TUN 网卡与 root 模式归属反查），断开当前 Wi-Fi 时自动恢复。</string>
+    <string name="about_feature_inspect_title">内核检查与双栈诊断</string>
+    <string name="about_feature_inspect_desc">实时读取内核路由与全部 IPv6 地址，支持内核配置/系统接口检查（展开查看 CONFIG_* 详情，自动忽略不支持项并灰色标注 Android 10+ 已废弃的 ndc），内置原生双栈网页访问检测、ping / nslookup / traceroute 与路由表查看。</string>
     <string name="about_feature_boot_title">后台自动切换与保底自启</string>
-    <string name="about_feature_boot_desc">连上匹配 Wi-Fi 后自动应用方案、断连恢复 DHCP，并支持写入 Magisk / KernelSU / APatch service.d 保底脚本开机拉起应用后台。</string>
+    <string name="about_feature_boot_desc">使用合并事件队列监听网络变化，连上匹配 Wi-Fi 后及时自动应用方案、断连恢复 DHCP，并支持写入 Magisk / KernelSU / APatch service.d 保底脚本开机拉起应用后台。</string>
     <string name="about_feature_appearance_title">外观主题与通知定制</string>
     <string name="about_feature_appearance_desc">支持手动切换浅色、深色或跟随系统主题，通知栏展示项可自由定制并实时预览。</string>
     <string name="about_feature_logs_title">完整执行审计</string>

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -534,6 +535,11 @@ fun AboutScreen(
                         icon = Icons.AutoMirrored.Filled.AltRoute,
                         title = stringResource(R.string.about_feature_switch_title),
                         desc = stringResource(R.string.about_feature_switch_desc),
+                    )
+                    FeatureHighlightRow(
+                        icon = Icons.Filled.VpnKey,
+                        title = stringResource(R.string.about_feature_vpn_title),
+                        desc = stringResource(R.string.about_feature_vpn_desc),
                     )
                     FeatureHighlightRow(
                         icon = Icons.Filled.NetworkCheck,
